@@ -156,6 +156,8 @@ class Settings:
 
     source_url: str = "https://github.com/Stevieag/pricewatch"  # AGPL s.13: where users get the source
 
+    shop_min_gap_seconds: float = 5.0   # at least this long between requests to one shop
+
     # optional proxy for all product-page fetches; it then does the DNS lookup, so the
     # private-address check relies on it. Empty = connect directly (recommended).
     upstream_proxy: Secret = field(default_factory=lambda: Secret(""))
@@ -228,6 +230,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         agent_interval_hours=_int(g("PW_AGENT_INTERVAL_HOURS"), 0),
         fair_proxies=Secret(g("PW_FAIR_PROXIES")),
         upstream_proxy=Secret(g("PW_UPSTREAM_PROXY")),
+        shop_min_gap_seconds=max(0.0, _float(g("PW_SHOP_MIN_GAP_SECONDS"), 5.0)),
         fair_threshold_pct=_float(g("PW_FAIR_THRESHOLD_PCT"), 2.0),
         surge_threshold_pct=_float(g("PW_SURGE_THRESHOLD_PCT"), 15.0),
         fair_interval_hours=_int(g("PW_FAIR_INTERVAL_HOURS"), 24),

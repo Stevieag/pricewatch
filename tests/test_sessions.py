@@ -129,6 +129,14 @@ class Sessions(unittest.TestCase):
         self.assertIn("Contact:", body)
         self.assertIn("Expires:", body)
 
+    def test_server_start_skips_the_reverse_dns_lookup(self):
+        from unittest import mock as m
+        from pricewatch.web import Server
+        with m.patch("socket.getfqdn", side_effect=AssertionError("slow reverse lookup")):
+            srv = Server(("127.0.0.1", 0), lambda *a: None)
+        self.assertEqual(srv.server_name, "127.0.0.1")
+        srv.server_close()
+
     def test_device_labels(self):
         self.assertEqual(device_label(IPHONE), "iPhone · Safari")
         self.assertEqual(device_label("Mozilla/5.0 (Linux; Android 15) Chrome/140.0 Mobile Safari/537.36"),

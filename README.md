@@ -124,6 +124,19 @@ On the watchlist you can:
 > Some large retailers block automated requests or build prices with JavaScript. Those
 > pages show "No price found" (see Roadmap).
 
+**PriceWatch is polite to shops by itself:**
+- one request at a time per shop, at least `PW_SHOP_MIN_GAP_SECONDS` (5) apart, shared by
+  checks, the AI search and Fair Price; `check-all` says when it's waiting for a shop;
+- if a shop answers "too many requests" (429/503), it waits as long as the shop asks, or
+  backs off (1, 2, 4… minutes, up to an hour) and says so instead of retrying;
+- scheduled checks get a little random delay so they don't all fire at once;
+- it asks "has this changed?" (`If-None-Match` / `If-Modified-Since`) when the price comes
+  straight from the page, and records the same price when the shop says no;
+- a shop that only answers a real browser is remembered for a week, so the plain request
+  that would fail isn't sent first;
+- shops the AI search finds are skipped when their `robots.txt` asks not to be checked
+  automatically (you can still **Add anyway**; links you add yourself are exempt).
+
 ## v2 — AI agent finds better prices
 
 Press **Find better prices** on any item, or set `PW_AGENT_INTERVAL_HOURS` to run it on
@@ -214,6 +227,10 @@ spots a browser claiming to be something it isn't. PriceWatch then uses honest a
 in your installed browser's real identity (fresh profile, English and German), spaced out. That
 still answers the key question, *is the price I see higher than an anonymous visitor's?*, and
 the profile rows show "skipped" with the reason.
+
+All profiles use your own internet connection, so prices that change by country or region
+can't show up unless you set `PW_FAIR_PROXIES`; the report says **"Location pricing not
+tested"** until then.
 
 Every profile row shows **where its price was found**: *shop data* (the shop's own structured
 product data, reliable) or *page text*, with the words around it. "Price changes by device"

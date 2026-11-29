@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from .config import Settings
 from .db import DB, now
 from .extract import Extracted, extract
-from .fetcher import FetchError, browser_get, find_browser, safe_get
+from .fetcher import (FetchError, browser_get, find_browser, needs_browser, remember_needs_browser,
+                      safe_get)
 import json
 import re
 from urllib.parse import parse_qs, urlsplit, urlunsplit
@@ -20,19 +21,39 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 log = logging.getLogger("pricewatch.monitor")
 
 
-def fetch_price(settings: Settings, url: str, variant_hint: str | None = None) -> tuple[Extracted, str]:
+class NotModified(Exception):
+    """The shop said the page hasn't changed since the saved validators."""
+
+    def __init__(self, validators: tuple[str, str]):
+        super().__init__("not modified")
+        self.validators = validators
+
+
+def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
+                validators: tuple[str, str] | None = None) -> tuple[Extracted, str]:
     """Fetch a page and extract its price. Returns (extracted, final_url).
 
     Plain HTTP first (fast, light). If the shop blocks it or no price is found, and a
     browser is installed (Chrome/Edge/Brave/Chromium, else Firefox), retry with it headless
-    (see fetcher)."""
+    (see fetcher). A shop that needed the browser is remembered for a week, so the plain
+    request that would fail anyway isn't sent first.
+
+    `validators` (ETag, Last-Modified) ask "has this changed?"; an unchanged page raises
+    NotModified. The (ETag, Last-Modified) of a fresh plain fetch are on `ex.validators`."""
     mode = settings.browser_fetch
     first_error: FetchError | None = None
+    browser = find_browser(settings.browser_path) if mode != "never" else None
+    if mode == "auto" and browser and needs_browser(url):
+        mode = "always"
     if mode != "always":
         try:
             res = safe_get(url, user_agent=settings.user_agent, timeout=settings.fetch_timeout,
-                           allow_private=settings.allow_private_hosts)
+                           allow_private=settings.allow_private_hosts, validators=validators)
+            if res.status == 304:
+                raise NotModified((res.etag or (validators or ("", ""))[0],
+                                   res.last_modified or (validators or ("", ""))[1]))
             ex, final = _options(settings, res.url, res.text, extract(res.text), variant_hint)
+            ex.validators = (res.etag, res.last_modified)
             if ex.price is not None or mode == "never":
                 return ex, final
             plain = (ex, res.url)
@@ -42,7 +63,6 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None) -
             first_error, plain = e, None
     else:
         plain = None
-    browser = find_browser(settings.browser_path)
     if not browser:
         if plain:
             return plain
@@ -54,13 +74,32 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None) -
         res = browser_get(url, browser=browser, user_agent=settings.user_agent,
                           allow_private=settings.allow_private_hosts)
     except FetchError as e:
+        remember_needs_browser(url, False)
         if plain:
             return plain
         raise FetchError(f"{first_error or ''} {e}".strip()) from None
     ex = extract(res.text)
     ex.method = f"{ex.method}+browser"
     ex, final = _options(settings, res.url, res.text, ex, variant_hint)
+    if ex.price is not None and (first_error or plain):
+        remember_needs_browser(url)   # plain failed, the browser worked: go straight to it next time
     return ex, final
+
+
+_js_cache: dict[str, tuple[float, str]] = {}
+JS_CACHE_SECONDS = 300
+
+
+def _shopify_js(settings: Settings, js_url: str) -> str:
+    """A shop's /products/<handle>.js, cached a few minutes (several checks of one product's
+    variants, and the agent, often ask for it together; shops rate-limit it)."""
+    hit = _js_cache.get(js_url)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    res = safe_get(js_url, user_agent=settings.user_agent, timeout=settings.fetch_timeout,
+                   allow_private=settings.allow_private_hosts)
+    _js_cache[js_url] = (time.time() + JS_CACHE_SECONDS, res.text)
+    return res.text
 
 
 # ------------------------------------------------------------------ product options (size, frame…)
@@ -354,10 +393,8 @@ def _options(settings: Settings, url: str, html: str, ex: Extracted, hint: str |
         variants = _variants_in_page(html)
         if not variants:
             try:
-                res = safe_get(urlunsplit((p.scheme, p.netloc, f"/products/{m.group(2)}.js", "", "")),
-                               user_agent=settings.user_agent, timeout=settings.fetch_timeout,
-                               allow_private=settings.allow_private_hosts)
-                variants = [v for v in json.loads(res.text).get("variants", []) if isinstance(v, dict)]
+                text = _shopify_js(settings, urlunsplit((p.scheme, p.netloc, f"/products/{m.group(2)}.js", "", "")))
+                variants = [v for v in json.loads(text).get("variants", []) if isinstance(v, dict)]
             except (FetchError, ValueError, AttributeError):
                 variants = []
         for v in variants:
@@ -482,9 +519,7 @@ def _shopify_variant(settings: Settings, url: str, html: str, ex: Extracted) -> 
     if not variants:
         js_url = urlunsplit((p.scheme, p.netloc, f"/products/{m.group(2)}.js", "", ""))
         try:
-            res = safe_get(js_url, user_agent=settings.user_agent, timeout=settings.fetch_timeout,
-                           allow_private=settings.allow_private_hosts)
-            data = json.loads(res.text)
+            data = json.loads(_shopify_js(settings, js_url))
             variants = [v for v in data.get("variants", []) if isinstance(v, dict)]
         except (FetchError, ValueError, AttributeError):
             return ex
@@ -520,8 +555,13 @@ def item_option_hint(db: DB, item) -> str | None:
 def check_item(settings: Settings, db: DB, item) -> None:
     if _is_manual(item):   # you type this price in; the shop blocks automatic checks
         return
+    hint = item_option_hint(db, item)
     try:
-        ex, _ = fetch_price(settings, item["url"], item_option_hint(db, item))
+        ex, _ = fetch_price(settings, item["url"], hint, _validators_for(item, hint))
+    except NotModified as nm:     # shop says nothing changed: same price, much less traffic
+        db.record_unchanged(item["id"], nm.validators)
+        log.info("check %s: unchanged", item["id"])
+        return
     except FetchError as e:
         db.record_check(item["id"], error=str(e))
         log.info("check %s failed: %s", item["id"], e)
@@ -536,8 +576,27 @@ def check_item(settings: Settings, db: DB, item) -> None:
         db.update_item(item["id"], title=ex.title[:300])   # name the option now checked, not an old one
     db.record_check(item["id"], price=ex.price, currency=ex.currency, title=ex.title,
                     method=ex.method, in_stock=ex.in_stock)
+    db.set_validators(item["id"], getattr(ex, "validators", None) if _cacheable(ex.method, hint) else None)
     log.info("check %s: %s %s", item["id"], ex.price, ex.currency or "")
     _review_alternative(db, item, ex)
+
+
+# "Has it changed?" requests are only trusted when the price came straight from the page
+# itself: an option picked by a second lookup (Shopify .js, WooCommerce ajax) or a browser
+# render could change while the page stays the same.
+_SELF_CONTAINED = ("jsonld", "microdata", "meta")
+
+
+def _cacheable(method: str | None, hint: str | None) -> bool:
+    return not hint and method in _SELF_CONTAINED
+
+
+def _validators_for(item, hint) -> tuple[str, str] | None:
+    keys = item.keys()
+    if "etag" not in keys or not _cacheable(item["extract_method"], hint) or item["current_price"] is None:
+        return None
+    v = (item["etag"] or "", item["last_modified"] or "")
+    return v if any(v) else None
 
 
 def _is_manual(item) -> bool:

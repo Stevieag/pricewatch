@@ -36,6 +36,10 @@ Regenerate them with `python3 docs/screenshots/make_screenshots.py`.</sub>
 
 ## Quick start
 
+> **Runs on macOS and Linux.** Windows isn't supported yet: starting, stopping and file
+> privacy there need their own code (one of the checks can even shut PriceWatch down on
+> Windows). Windows support is being added separately and won't hold up macOS or Linux.
+
 ```bash
 git clone https://github.com/Stevieag/pricewatch.git && cd pricewatch
 

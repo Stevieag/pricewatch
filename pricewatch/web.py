@@ -18,6 +18,7 @@ import logging
 import mimetypes
 import re
 import secrets
+import socketserver
 import threading
 import time
 from decimal import Decimal
@@ -1145,9 +1146,18 @@ def make_handler(app: App):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    """Skips HTTPServer's reverse-DNS lookup of the bind address (socket.getfqdn), which can
+    stall for many seconds on some Macs and isn't used anywhere."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(settings: Settings, db: DB, agent: PriceAgent, fair_runner=None) -> ThreadingHTTPServer:
     app = App(settings, db, agent, fair_runner)
-    httpd = ThreadingHTTPServer((settings.host, settings.port), make_handler(app))
+    httpd = Server((settings.host, settings.port), make_handler(app))
     httpd.daemon_threads = True
     httpd.app = app  # type: ignore[attr-defined]
     return httpd

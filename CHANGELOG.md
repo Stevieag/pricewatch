@@ -16,6 +16,8 @@
 - The AI search skips pages that the shop's `robots.txt` disallows, with **Add anyway**.
 - Fair Price says **"Location pricing not tested"** unless `PW_FAIR_PROXIES` is set.
 - CI also runs on macOS with Firefox; the SearXNG and Ollama containers have health checks.
+- Faster start on some Macs: the web server no longer does a reverse-DNS lookup of its own
+  address when it starts (it could stall for many seconds).
 
 ### Security
 - **Headless browser can't reach this computer or your network.** Each browser fetch now

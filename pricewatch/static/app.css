@@ -229,3 +229,15 @@ ul.plain { padding-left: 1.1rem; margin: .25rem 0 .75rem; } ul.plain li { overfl
 pre.copy { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-0); border: 1px solid var(--border);
            border-radius: 8px; padding: .75rem; font-size: 13px; }
 @media (max-width: 480px) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom: .4rem; } }
+
+/* review queue */
+.badge.info { background: var(--tint); color: var(--accent-ink); }
+.count { display: inline-block; min-width: 1.4rem; margin-left: .3rem; padding: 0 .4rem; border-radius: 999px;
+         background: var(--accent); color: var(--on-accent); font-size: 13px; text-align: center; }
+.review-actions { margin-top: .5rem; gap: .4rem; }
+.review-actions form.inline { margin-left: 0; }
+button.secondary { background: transparent; color: var(--text-primary); border: 1px solid var(--border); }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .75rem; margin: .5rem 0; }
+.compare .side { border: 1px solid var(--border); border-radius: 10px; padding: .75rem .9rem; overflow-wrap: anywhere; }
+.compare .price { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: .2rem; }
+.review-card h2 { font-size: 1.05rem; }

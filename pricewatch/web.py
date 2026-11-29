@@ -234,6 +234,9 @@ def render_prefs(html: str, app: App, prefs: dict, path: str) -> str:
 def layout(app: App, title: str, body: str, flash: str = "", auto_refresh: int = 0) -> str:
     fl = f'<div class="flash" role="status">{e(flash)}</div>' if flash else ""
     meta_refresh = f'<meta http-equiv="refresh" content="{int(auto_refresh)}">' if auto_refresh else ""
+    n = app.db.review_count() if hasattr(app, "db") else 0
+    review_link = (f'<a href="/review">Review <span class="count" aria-label="{n} waiting">{n}</span></a>'
+                   if n else '<a href="/review">Review</a>')
     logout = (f'<form method="post" action="/logout" class="inline">{csrf_field(app)}'
               f'<button class="link">Log out</button></form>') if app.s.access_token and title != "Sign in" else ""
     return f"""<!doctype html><html lang="en-GB"{PREFS_ATTRS}><head><meta charset="utf-8">
@@ -243,7 +246,7 @@ def layout(app: App, title: str, body: str, flash: str = "", auto_refresh: int =
 <script src="/static/app.js" defer></script></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="bar"><a class="brand" href="/">{LOGO}<span>PriceWatch</span></a>
-<nav aria-label="Main"><a href="/">Watchlist</a><a href="/search">Search</a><a href="/share">Share setup</a>{logout}</nav></div>
+<nav aria-label="Main"><a href="/">Watchlist</a><a href="/search">Search</a>{review_link}<a href="/share">Share setup</a>{logout}</nav></div>
 {PREFS_CONTROLS}</header>
 <main id="main" tabindex="-1">{fl}{body}</main>
 <footer>PriceWatch v{__version__} · runs locally · free software under the
@@ -326,7 +329,7 @@ def page_index(app: App, flash="") -> str:
         if kind == "hit":
             hits.append(it)
         alert_cell = f"""<form method="post" action="/items/{it['id']}/target" class="alert-form">{csrf_field(app)}
-<input type="text" name="target" inputmode="decimal" value="{e(it['target_price'] or '')}" aria-label="Alert price"
+<input type="text" name="target" inputmode="decimal" value="{e(it['target_price'] or '')}"
  placeholder="none" aria-label="Alert price for {e(it['title'] or domain_of(it['url']))}" size="7">
 <button class="small">Set</button></form>{f'<div class="alert-{kind}">{e(alert_text)}</div>' if alert_text else ''}"""
         status = (f'<span class="badge warn" title="{e(it["last_error"])}">⚠ check failed</span>'
@@ -339,7 +342,7 @@ def page_index(app: App, flash="") -> str:
 <td data-label="Product"><a href="/items/{it['id']}">{e(it['title'] or domain_of(it['url']))}</a>
   <div class="muted">{e(domain_of(it['url']))}{'' if it['active'] else ' · paused'}</div></td>
 <td class="num" data-label="Price">{e(fmt_price(cur, it['currency']))}</td><td class="num" data-label="Change">{change}</td>
-<td class="num" data-label="Best elsewhere">{best}<div class="muted">{it['alt_count']} alt.{f' · <a href="/items/{it["id"]}">⚠ {it["review_count"]} to check</a>' if it["review_count"] else ''}</div></td>
+<td class="num" data-label="Best elsewhere">{best}<div class="muted">{it['alt_count']} alt.{f' · <a href="/review">{it["review_count"]} to review</a>' if it["review_count"] else ''}</div></td>
 <td class="alert-col" data-label="Alert at or below">{alert_cell}</td>
 <td data-label="Checks">{e(human_interval(it['interval_minutes']))}<div class="muted">{status}</div></td></tr>""")
     table = (f"""<table class="list"><caption class="sr-only">Your products</caption><thead><tr><th scope="col">Product</th><th scope="col" class="num">Price</th>
@@ -371,7 +374,7 @@ def page_index(app: App, flash="") -> str:
                    + '</form>')
     body = f"""{banner}<section class="card"><h1>Watch a price</h1>
 <form method="get" action="/add" class="row">
-<input type="text" name="text" aria-label="Product link or name" placeholder="Paste a product link, or type a product to search for" required autofocus
+<input type="text" name="text" placeholder="Paste a product link, or type a product to search for" required autofocus
  aria-label="Product link or search">
 <button>Go</button></form>
 <p class="muted">{'A link looks up its price. Words search the shops via your private SearXNG.' if app.agent.available
@@ -509,10 +512,60 @@ product page whenever you look again. PriceWatch won't check this link itself.</
 
 
 REVIEW_BADGES = {
+    "suggested": '<span class="badge info">suggested: not counted yet</span>',
     "suspect": '<span class="badge warn">⚠ check this price</span>',
     "wrong": '<span class="badge bad">✕ wrong price</span>',
     "confirmed": '<span class="badge good">✓ confirmed</span>',
 }
+
+
+def review_buttons(app: App, a, back: str) -> str:
+    """Accept / Not the same / Wrong price, one click each."""
+    def btn(kind, label, cls=""):
+        return (f'<form method="post" action="/items/{a["id"]}/feedback" class="inline">{csrf_field(app)}'
+                f'<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="back" value="{e(back)}">'
+                f'<button class="small{cls}">{label}</button></form>')
+    return ('<div class="row review-actions">' + btn("correct", "Accept") +
+            btn("not_same", "Not the same product", " secondary") + btn("wrong_price", "Wrong price", " secondary") +
+            "</div>")
+
+
+READ_FROM = {"jsonld": "shop data", "microdata": "shop data", "meta": "shop data", "shopify": "shop data",
+             "woocommerce": "shop data"}
+
+
+def read_from(method: str | None, manual: bool = False) -> str:
+    if manual:
+        return "typed by you"
+    base = (method or "").split("+")[0]
+    return READ_FROM.get(base, "page text") + (" (browser)" if "+browser" in (method or "") else "")
+
+
+def page_review(app: App, flash: str = "") -> str:
+    rows = app.db.to_review()
+    cards = []
+    for a in rows:
+        pp, ap = a["parent_price"], a["current_price"]
+        diff = ""
+        if pp and ap and (a["currency"] or "") == (a["parent_currency"] or ""):
+            d = Decimal(ap) - Decimal(pp)
+            diff = (f' <span class="{"down" if d < 0 else "up"}">({fmt_price(abs(d), a["currency"])} '
+                    f'{"less" if d < 0 else "more"})</span>') if d else " (same price)"
+        why = f'<p class="review-note">{e(a["review_note"])}</p>' if a["review_note"] else ""
+        cards.append(f"""<article class="card review-card">
+<h2><a href="/items/{a['parent_id']}">{e(a['parent_title'] or domain_of(a['parent_url']))}</a></h2>
+<div class="compare">
+<div class="side"><div class="muted">Yours · {e(domain_of(a['parent_url']))}</div>
+<div class="price">{e(fmt_price(pp, a['parent_currency']))}</div></div>
+<div class="side"><div class="muted">Found · {e(domain_of(a['url']))} · read from {e(read_from(a['extract_method'], a['manual']))}</div>
+<div><a href="{e(a['url'])}" target="_blank" rel="noopener noreferrer">{e(a['title'] or domain_of(a['url']))} ↗</a></div>
+<div class="price">{e(fmt_price(ap, a['currency']))}{diff}</div></div></div>
+{why}{review_buttons(app, a, "/review")}</article>""")
+    body = (f"""<section class="card"><h1>Review suggested shops</h1>
+<p class="muted">Shops the AI search found. They don't count as cheaper and don't trigger alerts until you
+accept them. Check it's the same product, size and condition, at the full price.</p></section>"""
+            + ("".join(cards) or '<section class="card"><p class="empty">Nothing to review.</p></section>'))
+    return layout(app, "Review", body, flash)
 
 
 def alt_row(app: App, a, parent_price=None) -> str:
@@ -533,11 +586,12 @@ def alt_row(app: App, a, parent_price=None) -> str:
         typed = (f'<a class="small" href="/add-manual?{e(urlencode({"url": a["url"], "parent": a["parent_id"]}))}">'
                  'Blocked? Type the price yourself</a>')
     open_attr = " open" if review in ("suspect", "wrong") else ""
+    quick = review_buttons(app, a, f"/items/{a['parent_id']}") if review in ("suggested", "suspect") else ""
     # only trusted prices get the green flag; flagged ones still need your check
     flag = cheaper_flag(a["current_price"], parent_price, a["currency"]) if review in ("ok", "confirmed") else ""
     return f"""<tr class="review-{e(review)}{' row-cheaper' if flag else ''}"><td><a href="{e(a['url'])}" rel="noopener noreferrer" target="_blank">
 {e(a['title'] or domain_of(a['url']))} ↗</a> {REVIEW_BADGES.get(review, '')}
-<div class="muted">{e(domain_of(a['url']))} · added by {e(a['source'])} · {how} {status}</div>{note}{typed}
+<div class="muted">{e(domain_of(a['url']))} · added by {e(a['source'])} · {how} {status}</div>{note}{typed}{quick}
 <details class="feedback"{open_attr}><summary>Feedback for the AI</summary>
 <form method="post" action="/items/{a['id']}/feedback" class="stack">{csrf_field(app)}
 <label class="inline"><input type="radio" name="kind" value="correct" required> ✓ Correct: count this price</label>
@@ -554,7 +608,7 @@ def alt_row(app: App, a, parent_price=None) -> str:
 
 def price_form(app: App, it, label: str) -> str:
     return (f'<form method="post" action="/items/{it["id"]}/set-price" class="row">{csrf_field(app)}'
-            f'<input type="text" name="price" inputmode="decimal" size="9" required aria-label="Price" '
+            f'<input type="text" name="price" inputmode="decimal" size="9" required '
             f'aria-label="New price" placeholder="{e(it["current_price"] or "")}">'
             f'<button class="small">{e(label)}</button></form>')
 
@@ -933,6 +987,8 @@ def make_handler(app: App):
                     return self.html(page_index(app, qs.get("msg", "")))
                 if path == "/healthz":
                     return self.json({"ok": True})
+                if path == "/review":
+                    return self.html(page_review(app, qs.get("msg", "")))
                 if path == "/diagnostics":
                     return self.html(page_diagnostics(app))
                 if path == "/.well-known/security.txt":
@@ -1193,6 +1249,8 @@ def make_handler(app: App):
             if not it["parent_id"]:
                 return self.redirect(f"/items/{it['id']}?msg=Feedback+is+for+shops+found+for+a+product.")
             back = f"/items/{it['parent_id']}"
+            if f.get("back") == "/review":
+                back = "/review"
             kind, note = f.get("kind", ""), " ".join((f.get("note") or "").split())[:300]
             dom = domain_of(it["url"])
             if kind not in {"correct", "wrong_price", "not_same"}:

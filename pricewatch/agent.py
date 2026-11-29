@@ -480,14 +480,16 @@ class PriceAgent:
             self.db.add_item(url=cand.url, title=cand.title, price=cand.price, currency=cand.currency,
                              interval_minutes=item["interval_minutes"], parent_id=item_id,
                              source="agent", method=cand.method, in_stock=ex.in_stock,
-                             review="suspect" if doubt else "ok", review_note=doubt)
+                             # nothing the AI finds counts as cheaper until you accept it (Review page)
+                             review="suspect" if doubt else "suggested", review_note=doubt)
             added += 1
             if doubt:
                 notes.append(f"{domain_of(url)}: ADDED at {cand.price} - CHECK THIS PRICE: {doubt} {cand.url}")
             else:
                 cheaper = orig_price is not None and cand.price < orig_price
                 why = f" (same model {code})" if code else ""
-                notes.append(f"{domain_of(url)}: ADDED at {cand.price}{' (cheaper!)' if cheaper else ''}{why} {cand.url}")
+                notes.append(f"{domain_of(url)}: SUGGESTED at {cand.price}{' (cheaper)' if cheaper else ''}{why} - "
+                             f"accept it on the Review page before it counts {cand.url}")
 
         return f'Query "{query}" · checked {checked} shops · added {added}.\n' + "\n".join(notes)
 

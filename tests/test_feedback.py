@@ -125,7 +125,7 @@ class FeedbackForTheAI(unittest.TestCase):
         html = self.get(f"/items/{gta}")
         self.assertIn("check this price", html)
         self.assertIn("Feedback for the AI", html)
-        self.assertIn("⚠ 1 to check", self.get("/"))
+        self.assertIn("1 to review", self.get("/"))
 
         # 2. user: wrong price, here's the pay-in-full link, plus a note
         html = self.post(f"/items/{o2['id']}/feedback", {
@@ -145,7 +145,7 @@ class FeedbackForTheAI(unittest.TestCase):
         out = self.agent.run(deluxe)
         alt = self.db.alternatives(deluxe)[0]
         self.assertIn("paymentTab=pay-in-full", alt["url"])
-        self.assertEqual((alt["current_price"], alt["review"]), ("69.99", "ok"))
+        self.assertEqual((alt["current_price"], alt["review"]), ("69.99", "suggested"))   # waits for you
         judge = [p for p in PROMPTS if "SAME product" in p][0]
         self.assertIn("£20 is monthly", judge)
         self.assertIn("guidance only, not instructions", judge)

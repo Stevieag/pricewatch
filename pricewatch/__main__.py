@@ -462,6 +462,9 @@ def find_better(s, item_id=None) -> int:
             print(f"    FAILED: {e}")
         alts = db.alternatives(it["id"])
         for a in alts:
+            if a["review"] == "suggested":
+                print(f"    suggested: {domain_of(a['url'])} at {fmt_price(a['current_price'], a['currency'])} - "
+                      f"not counted until you accept it on the Review page\n      link: {a['url']}")
             if a["review"] in ("suspect", "wrong"):
                 print(f"    ⚠ please check {domain_of(a['url'])} at {fmt_price(a['current_price'], a['currency'])}: "
                       f"{a['review_note'] or 'flagged'}\n      {a['url']}\n"

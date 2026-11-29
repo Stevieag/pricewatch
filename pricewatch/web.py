@@ -35,7 +35,7 @@ from .extract import RELIABLE_METHODS
 from .config import Settings
 from .db import DB, now
 from .fetcher import FetchError
-from .monitor import fetch_price
+from .monitor import fetch_price, selects_an_option
 from .util import (FORM_UNITS, clean_url, domain_of, extract_url, fmt_price, human_interval,
                    parse_frequency, parse_price)
 
@@ -432,48 +432,94 @@ fetched here, to keep searching quick.</p></section>"""
     return layout(app, f"Search: {q}", body)
 
 
+def confirm_review(matches: str, price, seen, currency) -> tuple[str, str | None]:
+    """The answer to "Is this the price you see?" as a review state: yes = confirmed; no, with the
+    price you see = check this price (with a note); no answer = ok."""
+    if matches == "yes" and price is not None:
+        return "confirmed", None
+    if matches == "no" and price is not None and seen is not None and seen != price:
+        return "suspect", (f"You see {fmt_price(seen, currency)} on the shop's page; PriceWatch read "
+                           f"{fmt_price(price, currency)}. It may have missed an option, an extra or a deal, "
+                           "or the shop may show you a personal price.")[:300]
+    return "ok", None
+
+
+def option_picker(options: list[dict], currency: str | None, seen: str = "") -> str:
+    """The product's options from the shop's own data: pick yours, so the right price is checked."""
+    rows = []
+    for o in options:
+        q = {"url": o["url"], **({"seen": seen} if seen else {})}
+        stock = ' <span class="muted">· out of stock</span>' if o.get("in_stock") is False else ""
+        rows.append(f'<li><span class="opt-label">{e(o["label"])}</span>'
+                    f'<span class="opt-price">{e(fmt_price(o["price"], currency))}{stock}</span>'
+                    f'<a class="button small" href="/add?{e(urlencode(q))}">Choose<span class="sr-only">: '
+                    f'{e(o["label"])}</span></a></li>')
+    return (f'<section class="card" aria-labelledby="opt-h"><h2 id="opt-h">Which one do you want?</h2>'
+            f'<p class="muted">This product comes in {len(options)} options, with their own prices. Pick yours '
+            'so PriceWatch checks the right one.</p><ul class="options">' + "".join(rows) + "</ul></section>")
+
+
 def page_add(app: App, raw: str, seen: str = "", flash="") -> str:
     url = extract_url(raw)
     if not url:
         return page_index(app, "No link found in what you shared.")
+    options: list[dict] = []
     try:
         url = clean_url(url)
-        ex, final = fetch_price(app.s, url)
+        ex, final = fetch_price(app.s, url, options_out=options)
         url = clean_url(final)
     except ValueError as err:
         return page_index(app, f"Couldn't read that page: {err}")
     except FetchError as err:
         return page_manual(app, url, flash=f"Couldn't read that page: {err}")
-    found = (f'<p class="big">{e(fmt_price(ex.price, ex.currency))}</p>'
-             f'<p class="muted">found via {e(ex.method)}</p>' if ex.price is not None else
+    picker = option_picker(options, ex.currency, seen) if options and not selects_an_option(url) else ""
+    shown = fmt_price(ex.price, ex.currency) if ex.price is not None else ""
+    found = (f'<p class="big">{e(shown)}</p>'
+             f'<p class="muted">read from {e(read_from(ex.method))}'
+             f'{" (the default option)" if picker else ""}</p>' if ex.price is not None else
              '<p class="flash">No price found on this page (it may be rendered with JavaScript). '
              'You can still watch it; PriceWatch will keep trying.</p>')
-    seen_note = ""
-    sp = parse_price(seen)
+    seen_note, sp, match = "", parse_price(seen), ""
     if sp is not None and ex.price:
         diff = (sp - ex.price) / ex.price * 100
+        match = "no" if abs(diff) > app.s.fair_threshold_pct else "yes"
         if diff > app.s.fair_threshold_pct:
             seen_note = (f'<p class="flash bad">You were shown {e(fmt_price(sp, ex.currency))} but an anonymous, '
-                         f'cookie-free visit got {e(fmt_price(ex.price, ex.currency))} ({diff:+.1f}%). '
+                         f'cookie-free visit got {e(shown)} ({diff:+.1f}%). '
                          'This may be personalised pricing.</p>')
         elif diff < -app.s.fair_threshold_pct:
             seen_note = f'<p class="muted">You were shown less than the anonymous price ({diff:+.1f}%).</p>'
         else:
             seen_note = '<p class="muted">The price you saw matches an anonymous visit.</p>'
+    if ex.price is not None:
+        chk = lambda v: " checked" if match == v else ""
+        ask = f"""<fieldset class="confirm"><legend>Is <b>{e(shown)}</b> the price you see on the shop's page?</legend>
+<p class="muted">Optional, but it catches a wrong reading straight away (an option, an extra or a deal
+PriceWatch missed).</p>
+<label class="choice"><input type="radio" name="matches" value="yes"{chk("yes")}> Yes, that's the price</label>
+<label class="choice"><input type="radio" name="matches" value="no"{chk("no")}> No, I see
+<input type="text" name="seen" inputmode="decimal" value="{e(seen)}" placeholder="e.g. 199.99"
+ aria-label="The price you see"></label>
+<p><a href="{e(url)}" target="_blank" rel="noopener noreferrer">Open the shop's page to check ↗</a></p>
+</fieldset>"""
+    else:
+        ask = f"""<label>Price <i>you</i> were shown (optional, for Fair Price)
+<input type="text" name="seen" inputmode="decimal" value="{e(seen)}" placeholder="captured by the bookmarklet"></label>"""
     body = f"""<section class="card"><h1>{e(ex.title or domain_of(url))}</h1>
-<p class="muted">{e(url)}</p>{found}
+<p class="muted">{e(url)}</p>{found}</section>
+{picker}
+<section class="card"><h2>{"Or watch the default option" if picker else "Watch it"}</h2>
 <form method="post" action="/items" class="stack">{csrf_field(app)}
 <input type="hidden" name="url" value="{e(url)}">
 <input type="hidden" name="title" value="{e(ex.title or '')}">
 <input type="hidden" name="price" value="{e(ex.price if ex.price is not None else '')}">
 <input type="hidden" name="currency" value="{e(ex.currency or '')}">
 <input type="hidden" name="method" value="{e(ex.method)}">
+{ask}
+{seen_note}
 <label>Check {freq_inputs()}</label>
 <p class="muted">Anything from {app.s.min_interval_minutes} minutes to 1 year. Please be polite to shops: hourly or daily is usually plenty.</p>
 <label>Alert me at or below (optional) <input type="text" name="target" inputmode="decimal" placeholder="e.g. 199.99"></label>
-<label>Price <i>you</i> were shown (optional, for Fair Price)
-<input type="text" name="seen" inputmode="decimal" value="{e(seen)}" placeholder="captured by the bookmarklet"></label>
-{seen_note}
 <button>Monitor this price</button></form></section>"""
     return layout(app, "Add", body, flash)
 
@@ -1130,17 +1176,22 @@ def make_handler(app: App):
                 minutes = self._minutes(f)
             except ValueError as err:
                 return self.redirect("/?" + urlencode({"msg": str(err)}))
+            price, seen = parse_price(f.get("price")), parse_price(f.get("seen"))
+            review, note = confirm_review(f.get("matches", ""), price, seen, f.get("currency") or None)
             iid = app.db.add_item(
-                url=url, title=(f.get("title") or None), price=parse_price(f.get("price")),
+                url=url, title=(f.get("title") or None), price=price,
                 currency=(f.get("currency") or None), interval_minutes=minutes,
-                target_price=parse_price(f.get("target")), method=f.get("method") or None)
+                target_price=parse_price(f.get("target")), method=f.get("method") or None,
+                review=review, review_note=note)
             if not f.get("price"):
                 app.db.force_due(iid)
-            seen = parse_price(f.get("seen"))
             if seen is not None:
                 fair.record_seen(app.db, iid, seen, f.get("currency") or None)
             app.fair.run_in_background(iid)
-            self.redirect(f"/items/{iid}?" + urlencode({"msg": f"Watching. Checks every {human_interval(minutes)}."}))
+            msg = f"Watching. Checks every {human_interval(minutes)}."
+            if review == "suspect":
+                msg += " You see a different price, so it's marked to check: see the product page."
+            self.redirect(f"/items/{iid}?" + urlencode({"msg": msg}))
 
         def create_manual(self, f):
             try:

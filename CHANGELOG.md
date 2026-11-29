@@ -9,6 +9,10 @@
   the same product** or **Wrong price**; the same one-click buttons sit under each suggested shop
   on the product page. Shops added before this update keep their current status.
 
+### Platforms
+- README says plainly that PriceWatch runs on macOS and Linux; Windows support is coming
+  separately.
+
 ### New look and accessibility
 - Refreshed design: warm neutral background, one blue accent, logo, larger type and touch
   targets, rounded cards; system fonts only (nothing downloaded).

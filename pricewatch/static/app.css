@@ -141,3 +141,9 @@ tr.row-cheaper td:first-child { box-shadow: inset 4px 0 0 var(--flag-bg); }
 @media (forced-colors: active) { .flag-cheaper { border: 1px solid CanvasText; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 header nav form.inline { display: inline; margin-left: 1rem; }
+dl.facts { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: .35rem 1rem; margin: .5rem 0 0; }
+dl.facts dt { color: var(--text-secondary); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+ul.plain { padding-left: 1.1rem; margin: .25rem 0 .75rem; } ul.plain li { overflow-wrap: anywhere; }
+pre.copy { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-0); border: 1px solid var(--border);
+           border-radius: 8px; padding: .75rem; font-size: 13px; }
+@media (max-width: 480px) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom: .4rem; } }

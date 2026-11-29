@@ -285,6 +285,24 @@ tests/               unit, end-to-end (fake shop) and browser-fallback tests
 docs/                iPhone Shortcut guide
 ```
 
+## Backups, logs and Diagnostics
+
+```bash
+python3 -m pricewatch backup              # a copy in the backups folder (safe while running)
+python3 -m pricewatch backup ~/pw.db      # ... or wherever you like
+python3 -m pricewatch restore ~/pw.db     # asks first, stops PriceWatch, keeps a copy of the current one
+```
+
+- Before an update changes the database, PriceWatch saves a copy first in `backups/` next to it
+  (the last 5 are kept; your own backups are never removed). Backups are readable only by you.
+- The log is one file per day (`pricewatch.log`), kept 14 days, in the data folder. Each check is
+  one line such as `event=check item=3 shop=shop-a.example result=ok ms=412`, with no product
+  names or links. Anything printed before logging starts goes to `pricewatch-console.log`.
+- **Diagnostics** (link in the footer) shows versions, counts, shops with errors or asking
+  PriceWatch to slow down, fetches per day and security events. It never shows product names,
+  links or prices, so its summary is safe to paste into a bug report. `doctor` shows the
+  version too.
+
 ## Troubleshooting a shop
 
 Run `python3 -m pricewatch check "<product link>"`. It prints the title, price and

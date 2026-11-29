@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pricewatch"
-version = "0.1.0"
+dynamic = ["version"]   # one source: pricewatch/__init__.py
 description = "Self-hosted, local-first price monitor with AI price search and fair-price checks"
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
@@ -28,3 +28,6 @@ include = ["pricewatch*"]
 
 [tool.setuptools.package-data]
 pricewatch = ["static/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pricewatch.__version__" }

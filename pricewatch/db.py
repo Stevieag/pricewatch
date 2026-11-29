@@ -3,6 +3,7 @@
 """SQLite storage (stdlib only). One file, lives in the data dir, never in the repo."""
 from __future__ import annotations
 
+import logging
 import os
 import random
 import sqlite3
@@ -96,6 +97,10 @@ CREATE TABLE IF NOT EXISTS rejected (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (parent_id, url)
 );
+CREATE TABLE IF NOT EXISTS meta (          -- schema_version and similar
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (      -- sign-ins when an access token is set
     id_hash    TEXT PRIMARY KEY,           -- sha256 of the random cookie value; never the value
     token_fp   TEXT NOT NULL,              -- which access token it was made with
@@ -117,7 +122,36 @@ MIGRATIONS = [
     ("items", "pending_price", "TEXT"),    # a doubtful new price awaiting your OK (own products)
     ("items", "manual", "INTEGER NOT NULL DEFAULT 0"),  # 1 = price typed by you, never fetched
 ]
+log = logging.getLogger("pricewatch.db")
+
 COUNTS_AS_PRICE = ("ok", "confirmed")  # review states whose price is trusted
+
+
+SCHEMA_VERSION = 2   # 1: version numbers start; 2: sessions table + etag/last_modified columns
+KEEP_BACKUPS = 5
+
+
+def _schema_tables() -> list[str]:
+    import re as _re
+    return _re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA)
+
+
+def backup_dir(db_path: Path) -> Path:
+    return Path(db_path).parent / "backups"
+
+
+def backup_path(db_path: Path, label: str) -> Path:
+    return backup_dir(db_path) / f"pricewatch-{time.strftime('%Y%m%d-%H%M%S')}-{label}.db"
+
+
+def prune_backups(db_path: Path, keep: int = KEEP_BACKUPS) -> None:
+    """Keep the newest `keep` automatic backups (manual ones are yours to manage)."""
+    auto = sorted(backup_dir(db_path).glob("pricewatch-*-before-*.db"), key=lambda p: p.stat().st_mtime)
+    for old in auto[:-keep] if keep else auto:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 
 def now() -> int:
@@ -140,22 +174,72 @@ class DB:
                 os.chmod(path.parent, 0o700)
             except OSError:
                 pass
+        existed = str(path) != ":memory:" and path.exists() and path.stat().st_size > 0
+        self.path = path
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         with self._lock:
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.executescript(SCHEMA)
-            for table, col, decl in MIGRATIONS:
-                cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
-                if col not in cols:
-                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            self._upgrade(existed)
         if str(path) != ":memory:":
             try:
                 os.chmod(path, 0o600)
             except OSError:
                 pass
+
+    # -------------------------------------------------------------- schema version + backups
+    def schema_version(self) -> int:
+        row = self._conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        return int(row[0]) if row else 0
+
+    def _upgrade(self, existed: bool) -> None:
+        """Bring the database up to SCHEMA_VERSION. A database that needs changes is backed up
+        first (backups/ next to it, last 5 kept). Databases from before version numbers had
+        their columns added one by one; those are recognised by looking at the columns."""
+        c = self._conn
+        has_meta = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
+        version = self.schema_version() if has_meta else 0
+        if version > SCHEMA_VERSION:
+            log.warning("database is from a newer PriceWatch (schema %s > %s)", version, SCHEMA_VERSION)
+        pending = []
+        if existed:
+            for table, col, decl in MIGRATIONS:
+                exists_t = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+                cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")} if exists_t else set()
+                if exists_t and col not in cols:
+                    pending.append((table, col, decl))
+            new_tables = [t for t in _schema_tables() if not c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()]
+            if pending or new_tables or version < SCHEMA_VERSION:
+                self.backup_to(backup_path(self.path, f"before-upgrade-v{SCHEMA_VERSION}"))
+                prune_backups(self.path)
+        c.executescript(SCHEMA)
+        for table, col, decl in MIGRATIONS:
+            cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        c.execute("INSERT INTO meta(key, value) VALUES('schema_version', ?) "
+                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(max(version, SCHEMA_VERSION)),))
+
+    def backup_to(self, dest: Path | str) -> Path:
+        """A consistent copy (SQLite's backup API: safe while PriceWatch is running), readable
+        only by you."""
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(dest.parent, 0o700)
+        except OSError:
+            pass
+        out = sqlite3.connect(str(dest))
+        try:
+            with self._lock:
+                self._conn.backup(out)
+        finally:
+            out.close()
+        os.chmod(dest, 0o600)
+        return dest
 
     @contextmanager
     def tx(self):

@@ -36,6 +36,9 @@ Regenerate them with `python3 docs/screenshots/make_screenshots.py`.</sub>
 
 ## Quick start
 
+> **Runs on macOS, Linux and Windows.** On Windows use `py -m pricewatch …` in PowerShell;
+> see [Windows](#windows) for the few differences.
+
 ```bash
 git clone https://github.com/Stevieag/pricewatch.git && cd pricewatch
 

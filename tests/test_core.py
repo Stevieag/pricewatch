@@ -196,6 +196,7 @@ class TestFairVerdictReliability(unittest.TestCase):
                             ("android-chrome", "41.29", "price-element", "Other offers £41.29")])
         titles = [v.title for v in rep.verdicts]
         self.assertFalse(any("Price changes by device" in t for t in titles))
+        self.assertIn("Location pricing not tested", titles)   # no other network exits configured
         info = [v for v in rep.verdicts if "unconfirmed" in v.title][0]
         self.assertIn("£41.29", info.title)
         self.assertIn("Other offers £41.29", info.detail)

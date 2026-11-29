@@ -248,6 +248,14 @@ def report(s: Settings, db: DB, item_id: int) -> FairReport:
                                  "be a used copy, another seller or another edition." + ev +
                                  " To try it, open the page on that kind of device, signed out."))
 
+    # 2b. location: every profile leaves from this computer's own connection, so prices that
+    #     vary by country or region can't show up unless other network exits are configured.
+    if latest_rows and not s.fair_proxies:
+        v.append(Verdict("info", "Location pricing not tested",
+                         "All profiles used your own internet connection, so prices that change by "
+                         "country or region can't show up here. Add PW_FAIR_PROXIES (e.g. VPN exits) "
+                         "to test them."))
+
     # 3. surge pricing
     current = Decimal(item["current_price"]) if item["current_price"] else None
     typical = _median(hist_30)

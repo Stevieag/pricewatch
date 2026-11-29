@@ -37,7 +37,7 @@ from decimal import Decimal
 
 from .config import Settings
 from .db import DB
-from .fetcher import FetchError
+from .fetcher import FetchError, robots_allows
 from .monitor import fetch_price, option_hint, strip_option_hint
 from .review import (is_phone, looks_like_listing, model_codes, not_a_shop, offer_mismatch,
                      price_doubt, shares_model_code)
@@ -422,6 +422,11 @@ class PriceAgent:
             why_not = offer_mismatch(title, item["url"], None, url)
             if why_not:
                 notes.append(f"{domain_of(url)}: skipped - {why_not}")
+                continue
+            if not robots_allows(url, user_agent=self.s.user_agent, allow_private=self.s.allow_private_hosts):
+                reason = "this shop asks not to be checked automatically (robots.txt)"
+                self.db.record_skipped(item_id, clean_url(url), domain_of(url), None, None, reason)
+                notes.append(f"{domain_of(url)}: skipped - {reason}; you can still add it")
                 continue
             known.add(domain_of(url))
             checked += 1

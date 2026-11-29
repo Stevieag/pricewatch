@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Polite to shops
+- One request at a time per shop, at least `PW_SHOP_MIN_GAP_SECONDS` (default 5) apart, for
+  checks, the AI search and Fair Price alike. `check-all` shows "waiting … for <shop>".
+- A shop that answers 429/503 is left alone for as long as it asks (`Retry-After`), else 1, 2,
+  4… minutes up to an hour; meanwhile its checks say so instead of retrying.
+- Scheduled checks get a small random delay (up to 10% of the interval, at most 10 minutes).
+- "Has this changed?" requests (ETag / Last-Modified) for prices read straight from the page;
+  an unchanged page records the same price. Never used for options picked by a second lookup.
+- Shops that only answer a real browser are remembered for 7 days, skipping the doomed plain
+  request. Shopify `.js` product data is cached for 5 minutes.
+- One overall time limit per fetch (all redirects and the whole page).
+- The AI search skips pages that the shop's `robots.txt` disallows, with **Add anyway**.
+- Fair Price says **"Location pricing not tested"** unless `PW_FAIR_PROXIES` is set.
+- CI also runs on macOS with Firefox; the SearXNG and Ollama containers have health checks.
+- Faster start on some Macs: the web server no longer does a reverse-DNS lookup of its own
+  address when it starts (it could stall for many seconds).
+
 ### Security
 - **Headless browser can't reach this computer or your network.** Each browser fetch now
   runs inside a short-lived guard proxy on 127.0.0.1, and Chrome and Firefox are forced

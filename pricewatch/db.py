@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import random
 import sqlite3
 import threading
 import time
@@ -107,6 +108,8 @@ CREATE TABLE IF NOT EXISTS sessions (      -- sign-ins when an access token is s
 
 # columns added after 0.1.0; applied automatically to existing databases
 MIGRATIONS = [
+    ("items", "etag", "TEXT"),             # "has it changed?" validators for the next check
+    ("items", "last_modified", "TEXT"),
     ("items", "review", "TEXT NOT NULL DEFAULT 'ok'"),   # ok | suspect | wrong | confirmed
     ("items", "review_note", "TEXT"),
     ("fair_checks", "method", "TEXT"),     # how the price was read (jsonld, price-element, ...)
@@ -119,6 +122,13 @@ COUNTS_AS_PRICE = ("ok", "confirmed")  # review states whose price is trusted
 
 def now() -> int:
     return int(time.time())
+
+
+def next_delay(interval_minutes: int) -> int:
+    """Seconds to the next check: the interval plus a little random jitter (up to 10% of
+    it, at most 10 minutes), so checks of many products don't all hit at the same moment."""
+    base = interval_minutes * 60
+    return base + random.randint(0, min(600, base // 10))
 
 
 class DB:
@@ -198,7 +208,7 @@ class DB:
             row = c.execute("SELECT interval_minutes FROM items WHERE id=?", (item_id,)).fetchone()
             if not row:
                 return
-            nxt = t + row["interval_minutes"] * 60
+            nxt = t + next_delay(row["interval_minutes"])
             if error:
                 c.execute("UPDATE items SET last_error=?, last_checked_at=?, next_check_at=? WHERE id=?",
                           (error[:500], t, nxt, item_id))
@@ -210,6 +220,27 @@ class DB:
                 (_s(price), currency, title, t, nxt, method, _b(in_stock), item_id))
             c.execute("INSERT INTO prices(item_id,price,currency,checked_at) VALUES(?,?,?,?)",
                       (item_id, _s(price), currency, t))
+
+    def set_validators(self, item_id: int, validators: tuple[str, str] | None) -> None:
+        etag, modified = validators or ("", "")
+        with self.tx() as c:
+            c.execute("UPDATE items SET etag=?, last_modified=? WHERE id=?",
+                      (etag or None, modified or None, item_id))
+
+    def record_unchanged(self, item_id: int, validators: tuple[str, str]) -> None:
+        """The shop said the page hasn't changed: same price as last time, noted as a check."""
+        t = now()
+        with self.tx() as c:
+            row = c.execute("SELECT interval_minutes, current_price, currency FROM items WHERE id=?",
+                            (item_id,)).fetchone()
+            if not row:
+                return
+            c.execute("UPDATE items SET last_error=NULL, last_checked_at=?, next_check_at=? WHERE id=?",
+                      (t, t + next_delay(row["interval_minutes"]), item_id))
+            if row["current_price"] is not None:
+                c.execute("INSERT INTO prices(item_id,price,currency,checked_at) VALUES(?,?,?,?)",
+                          (item_id, row["current_price"], row["currency"], t))
+        self.set_validators(item_id, validators)
 
     def due_items(self, limit=20):
         return self.q("SELECT * FROM items WHERE active=1 AND manual=0 AND next_check_at<=? "

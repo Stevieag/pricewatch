@@ -369,8 +369,9 @@ def check_all(s, fair_check: bool = True, item_id=None) -> int:
     import time
     from decimal import Decimal
 
-    from . import fair
+    from . import fair, fetcher
     from .monitor import check_item
+    fetcher.ON_WAIT = lambda shop, secs: print(f"  waiting {secs:.0f}s for {shop} (one request at a time per shop)")
     from .util import domain_of, fmt_price
 
     if not s.db_path.exists():

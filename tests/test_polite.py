@@ -44,10 +44,13 @@ class Shop(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            for _ in range(8):
-                self.wfile.write(b"<p>" + b"x" * 100 + b"</p>")
-                self.wfile.flush()
-                time.sleep(0.4)
+            try:
+                for _ in range(8):
+                    self.wfile.write(b"<p>" + b"x" * 100 + b"</p>")
+                    self.wfile.flush()
+                    time.sleep(0.4)
+            except OSError:   # the client gave up first: that's the point of the test
+                pass
             return
         if self.headers.get("If-None-Match") == '"v1"':
             self.send_response(304)

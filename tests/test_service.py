@@ -44,7 +44,8 @@ class StartStop(unittest.TestCase):
 
     def test_start_status_stop(self):
         code, out = self.run_quiet(service.start, self.s, open_browser=False)
-        self.assertEqual(code, 0, out)
+        log = service.log_file(self.s)
+        self.assertEqual(code, 0, out + "\n--- server log ---\n" + (log.read_text()[-3000:] if log.exists() else "(none)"))
         self.assertIn("PriceWatch started", out)
         pid = service.server_pid(self.s)
         self.assertTrue(pid)

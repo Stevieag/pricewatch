@@ -156,6 +156,10 @@ class Settings:
 
     source_url: str = "https://github.com/Stevieag/pricewatch"  # AGPL s.13: where users get the source
 
+    # optional proxy for all product-page fetches; it then does the DNS lookup, so the
+    # private-address check relies on it. Empty = connect directly (recommended).
+    upstream_proxy: Secret = field(default_factory=lambda: Secret(""))
+
     env_file: Path | None = None
 
     @property
@@ -178,6 +182,7 @@ class Settings:
             "llm_api_key_set": bool(self.llm_api_key),
             "search_provider": self.search_provider,
             "fair_proxies_set": bool(self.fair_proxies),
+            "upstream_proxy_set": bool(self.upstream_proxy),
             "browser_fetch": self.browser_fetch,
             "fair_interval_hours": self.fair_interval_hours,
         }
@@ -186,12 +191,6 @@ class Settings:
 def load_settings(env: dict[str, str] | None = None) -> Settings:
     """Build Settings from (in priority order) real env vars, then the env file."""
     file_vals: dict[str, str] = {}
-    # v4 - fair price
-    fair_proxies: Secret = field(default_factory=lambda: Secret(""))  # comma-separated proxy URLs
-    fair_threshold_pct: float = 2.0     # % difference that counts as "different price"
-    surge_threshold_pct: float = 15.0   # % above 30-day median that counts as a surge
-    fair_interval_hours: int = 24       # automatic persona check per item; 0 = on demand only
-
     env_file: Path | None = None
     if env is None:
         for p in _candidate_env_files():
@@ -228,6 +227,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         agent_max_candidates=_int(g("PW_AGENT_MAX_CANDIDATES"), 12),
         agent_interval_hours=_int(g("PW_AGENT_INTERVAL_HOURS"), 0),
         fair_proxies=Secret(g("PW_FAIR_PROXIES")),
+        upstream_proxy=Secret(g("PW_UPSTREAM_PROXY")),
         fair_threshold_pct=_float(g("PW_FAIR_THRESHOLD_PCT"), 2.0),
         surge_threshold_pct=_float(g("PW_SURGE_THRESHOLD_PCT"), 15.0),
         fair_interval_hours=_int(g("PW_FAIR_INTERVAL_HOURS"), 24),

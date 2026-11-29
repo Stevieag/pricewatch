@@ -29,7 +29,8 @@ services:
     restart: unless-stopped
 
   searxng:
-    image: searxng/searxng:latest
+    # pinned to a version AND its digest; Dependabot proposes updates as PRs
+    image: searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db
     profiles: [search, ai]
     <<: *env                                   # provides SEARXNG_SECRET
     volumes:
@@ -39,7 +40,7 @@ services:
     restart: unless-stopped
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     profiles: [ai]
     volumes:
       - ollama-models:/root/.ollama

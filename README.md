@@ -100,7 +100,8 @@ There are four ways to add a product:
 
 **Using it from your phone or another computer?** PriceWatch is local-only by default, which
 is safest. If you want remote access, see [docs/remote-access.md](docs/remote-access.md) for
-the safe way (a private Tailscale network) and what not to do.
+the safe way (a private Tailscale network) and what not to do. Each signed-in device appears under
+**Share setup → Signed-in devices**, where you can sign it out.
 
 PriceWatch fetches the page and finds the price. It tries, in order: schema.org
 JSON-LD, microdata, Open Graph product tags, then a text heuristic. You'll see the
@@ -142,7 +143,8 @@ a schedule.
 `PW_SEARCH_PROVIDER=searxng` and `PW_LLM_PROVIDER=ollama` in your env file. Then:
 
 ```bash
-python3 -m pricewatch doctor          # checks config, Ollama, the model, SearXNG and the browser
+python3 -m pricewatch doctor          # checks config, Ollama, the model, SearXNG, the browser,
+                                      # and that Ollama/SearXNG aren't reachable from other devices
 python3 -m pricewatch find-better     # search for every product now (or: find-better 3)
 ```
 

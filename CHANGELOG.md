@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Security
+- **Headless browser can't reach this computer or your network.** Each browser fetch now
+  runs inside a short-lived guard proxy on 127.0.0.1, and Chrome and Firefox are forced
+  through it for every request (images, scripts, the page's own requests, WebSockets, local
+  addresses), with WebRTC's direct connections off. Before, only the first link was checked,
+  so a shop page's script could have called local services such as Ollama.
+- **DNS rebinding closed.** Each host is looked up once and the connection goes to exactly
+  the checked address (IPv4 is tried when IPv6 fails). Proxy environment variables are
+  ignored; the new `PW_UPSTREAM_PROXY` setting opts in to one.
+- **Proper sign-in sessions.** Each sign-in gets its own random session (stored only as a
+  hash, 30 days), with **Log out** on every page and a **Signed-in devices** list (with
+  **Sign out all devices**) on Share setup. The cookie is `Secure` over HTTPS. Changing the
+  token signs every device out. **After updating, sign in once more** on each device; this is
+  expected.
+- Wrong-token limit: 5 tries per 5 minutes, and the page says when you can try again.
+- Requests with a negative or non-numeric size are rejected; `/.well-known/security.txt` added.
+- Security events (sign-ins, lockouts, blocked addresses, token changes) are logged as
+  one-line entries without secrets or full links.
+- `doctor` warns if Ollama or SearXNG can be reached from other devices.
+- The SearXNG and Ollama images are pinned to a version and digest; Dependabot proposes
+  updates.
+
+### Shop prices
 - WooCommerce shops that load prices separately are now priced at your size and frame when
   searching and re-checking (options picked from the shop's lists, then the shop's own lookup),
   instead of the shop's default option. A frame named with a clamp brand ("28mm EasyGrip

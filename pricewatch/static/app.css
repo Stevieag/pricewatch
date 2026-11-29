@@ -139,3 +139,5 @@ li.result .pill { white-space: nowrap; }
 tr.row-cheaper td { background: var(--flag-row); }
 tr.row-cheaper td:first-child { box-shadow: inset 4px 0 0 var(--flag-bg); }
 @media (forced-colors: active) { .flag-cheaper { border: 1px solid CanvasText; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+header nav form.inline { display: inline; margin-left: 1rem; }

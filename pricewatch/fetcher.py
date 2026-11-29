@@ -6,7 +6,10 @@ Every outbound request to a *product page* goes through ``safe_get``, which:
   * allows only http/https,
   * refuses hosts that resolve to private / loopback / link-local / reserved
     addresses (SSRF guard - an AI-suggested or shared link can't make the app
-    poke your router, NAS or other localhost services),
+    poke your router, NAS or other localhost services), looking each host up once and
+    connecting to exactly the checked address (guard.py), so DNS rebinding can't slip past,
+  * ignores proxy environment variables; PW_UPSTREAM_PROXY opts in to one (the proxy then
+    does the DNS lookup, so the address check relies on it),
   * re-checks every redirect hop,
   * caps response size and time,
   * sends no cookies and no credentials.
@@ -22,6 +25,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+from .guard import GuardError, GuardProxy, PinnedHTTPHandler, PinnedHTTPSHandler, resolve_public
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
@@ -39,20 +44,18 @@ class FetchResult:
     text: str
 
 
-def _host_is_public(host: str) -> bool:
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror as e:
-        raise FetchError(f"Can't resolve {host}: {e}") from None
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-                or ip.is_reserved or ip.is_unspecified):
-            return False
-    return True
+UPSTREAM_PROXY = ""   # set by configure(); empty = connect directly, ignoring env proxies
 
 
-def check_url_allowed(url: str, allow_private: bool = False) -> None:
+def configure(settings) -> None:
+    """Apply process-wide fetch settings (called once at start-up)."""
+    global UPSTREAM_PROXY
+    proxy = getattr(settings, "upstream_proxy", None)
+    UPSTREAM_PROXY = proxy.reveal() if proxy else ""
+
+
+def check_url_allowed(url: str, allow_private: bool = False, allow_hosts: tuple = ()) -> None:
+    """Early, friendly refusal. The real enforcement is at connect time (guard.py)."""
     p = urlsplit(url)
     if p.scheme not in {"http", "https"}:
         raise FetchError("Only http(s) URLs can be fetched.")
@@ -60,8 +63,21 @@ def check_url_allowed(url: str, allow_private: bool = False) -> None:
         raise FetchError("URL has no host.")
     if p.username or p.password:
         raise FetchError("URLs with embedded credentials are refused.")
-    if not allow_private and not _host_is_public(p.hostname):
-        raise FetchError(f"Refusing to fetch {p.hostname}: it resolves to a private/local address.")
+    try:
+        resolve_public(p.hostname, p.port or (443 if p.scheme == "https" else 80), allow_private, allow_hosts)
+    except GuardError as e:
+        raise FetchError(str(e).replace("connect to", "fetch")) from None
+
+
+def _opener(allow_private: bool, allow_hosts: tuple):
+    ctx = ssl.create_default_context()
+    if UPSTREAM_PROXY:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": UPSTREAM_PROXY, "https": UPSTREAM_PROXY}),
+            _NoRedirect, urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirect,
+        PinnedHTTPHandler(allow_private, allow_hosts), PinnedHTTPSHandler(ctx, allow_private, allow_hosts))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -71,15 +87,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def safe_get(url: str, *, user_agent: str, timeout: int = 20,
              allow_private: bool = False, accept_language: str = "en-GB,en;q=0.9",
-             form: dict | None = None) -> FetchResult:
+             form: dict | None = None, allow_hosts: tuple = ()) -> FetchResult:
     """GET a page (or POST `form`, for a shop's own price lookup), with the SSRF guard on every
     hop. A POST is never re-sent to a redirect target."""
-    opener = urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context())
-    )
+    opener = _opener(allow_private, tuple(allow_hosts))
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        check_url_allowed(current, allow_private)
+        check_url_allowed(current, allow_private, allow_hosts)
         data = urllib.parse.urlencode(form).encode() if form is not None else None
         req = urllib.request.Request(current, data=data, headers={
             "User-Agent": user_agent,
@@ -99,7 +113,10 @@ def safe_get(url: str, *, user_agent: str, timeout: int = 20,
                                  "Some shops use bot protection; see README > Troubleshooting.") from None
             raise FetchError(f"HTTP {e.code} from {host}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise FetchError(f"Network error: {getattr(e, 'reason', e)}") from None
+            reason = getattr(e, "reason", e)
+            if isinstance(reason, GuardError):
+                raise FetchError(str(reason)) from None
+            raise FetchError(f"Network error: {reason}") from None
         with resp:
             data = resp.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
@@ -167,29 +184,42 @@ BROWSER_SLOTS = _threading.BoundedSemaphore(2)  # at most 2 headless browsers at
 
 def browser_get(url: str, *, browser: str, user_agent: str, timeout: int = 45,
                 allow_private: bool = False, accept_language: str = "en-GB,en;q=0.9",
-                override_ua: bool = False) -> FetchResult:
+                override_ua: bool = False, allow_hosts: tuple = ()) -> FetchResult:
     """override_ua: also make Firefox claim `user_agent` (used by Fair Price personas).
-    Otherwise Firefox keeps its own genuine User-Agent, which looks less bot-like."""
-    with BROWSER_SLOTS:
+    Otherwise Firefox keeps its own genuine User-Agent, which looks less bot-like.
+
+    The browser runs the shop's own JavaScript, so it is forced through a GuardProxy for
+    every request it makes (local addresses included): a page can't reach this computer's
+    services or the home network."""
+    check_url_allowed(url, allow_private, allow_hosts)
+    with BROWSER_SLOTS, GuardProxy(allow_private, tuple(allow_hosts)) as proxy:
         return _browser_get(url, browser=browser, user_agent=user_agent, timeout=timeout,
                             allow_private=allow_private, accept_language=accept_language,
-                            override_ua=override_ua)
+                            override_ua=override_ua, proxy_port=proxy.port, allow_hosts=tuple(allow_hosts))
 
 
-def _browser_get(url: str, *, browser: str, user_agent: str, timeout: int,
-                 allow_private: bool, accept_language: str, override_ua: bool) -> FetchResult:
+def chrome_proxy_flags(port: int) -> list[str]:
+    """Send everything through the guard proxy. Without `<-loopback>` Chrome would still
+    reach 127.0.0.1/localhost directly; WebRTC UDP would also skip the proxy."""
+    return [f"--proxy-server=http://127.0.0.1:{port}", "--proxy-bypass-list=<-loopback>",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+
+
+def _browser_get(url: str, *, browser: str, user_agent: str, timeout: int, allow_private: bool,
+                 accept_language: str, override_ua: bool, proxy_port: int, allow_hosts: tuple = ()) -> FetchResult:
     if is_firefox(browser):  # Firefox keeps its own genuine User-Agent
         return firefox_get(url, browser=browser, timeout=max(timeout, 60),
                            allow_private=allow_private, accept_language=accept_language,
-                           user_agent=user_agent if override_ua else None)
-    check_url_allowed(url, allow_private)
+                           user_agent=user_agent if override_ua else None, proxy_port=proxy_port,
+                           allow_hosts=allow_hosts)
     lang = accept_language.split(",")[0]
     with tempfile.TemporaryDirectory(prefix="pricewatch-browser-") as profile:
         cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run",
                "--no-default-browser-check", "--disable-extensions", "--disable-sync",
                "--disable-background-networking", "--mute-audio", "--hide-scrollbars",
                f"--user-data-dir={profile}", f"--user-agent={user_agent}", f"--lang={lang}",
-               "--window-size=1366,900", "--virtual-time-budget=10000", "--dump-dom", url]
+               "--window-size=1366,900", "--virtual-time-budget=10000",
+               *chrome_proxy_flags(proxy_port), "--dump-dom", url]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             cmd.insert(1, "--no-sandbox")  # Chrome refuses to run as root otherwise (containers)
         try:
@@ -303,13 +333,29 @@ FIREFOX_PREFS = {
 }
 
 
+def firefox_proxy_prefs(port: int) -> dict:
+    """Every request through the guard proxy, localhost included; no WebRTC, no prefetch."""
+    return {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": port,
+            "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": port,
+            "network.proxy.share_proxy_settings": True, "network.proxy.no_proxies_on": "",
+            "network.proxy.allow_hijacking_localhost": True, "network.proxy.failover_direct": False,
+            "media.peerconnection.enabled": False, "network.dns.disablePrefetch": True,
+            "network.predictor.enabled": False, "network.http.speculative-parallel-limit": 0}
+
+
 def firefox_get(url: str, *, browser: str, timeout: int = 60, allow_private: bool = False,
-                accept_language: str = "en-GB,en;q=0.9", user_agent: str | None = None) -> FetchResult:
-    check_url_allowed(url, allow_private)
+                accept_language: str = "en-GB,en;q=0.9", user_agent: str | None = None,
+                proxy_port: int | None = None, allow_hosts: tuple = ()) -> FetchResult:
+    if proxy_port is None:   # called directly: run under our own guard proxy
+        check_url_allowed(url, allow_private, allow_hosts)
+        with GuardProxy(allow_private, tuple(allow_hosts)) as proxy:
+            return firefox_get(url, browser=browser, timeout=timeout, allow_private=allow_private,
+                               accept_language=accept_language, user_agent=user_agent,
+                               proxy_port=proxy.port, allow_hosts=allow_hosts)
     deadline = _time.time() + timeout
     port = _free_port()
     with tempfile.TemporaryDirectory(prefix="pricewatch-firefox-") as profile:
-        prefs = {**FIREFOX_PREFS, "marionette.port": port,
+        prefs = {**FIREFOX_PREFS, **firefox_proxy_prefs(proxy_port), "marionette.port": port,
                  "intl.accept_languages": accept_language.split(";")[0].replace(",", ", ")}
         if user_agent:
             prefs["general.useragent.override"] = user_agent
@@ -350,5 +396,5 @@ def firefox_get(url: str, *, browser: str, timeout: int = 60, allow_private: boo
         raise FetchError("Firefox returned an empty page.")
     if re.search(r"<title>\s*(Access Denied|Just a moment|Attention Required)", html, re.I):
         raise FetchError("The shop's bot protection blocked the Firefox fetch too.")
-    check_url_allowed(final, allow_private)  # redirects must still land somewhere public
+    check_url_allowed(final, allow_private, allow_hosts)  # redirects must still land somewhere public
     return FetchResult(final, 200, "text/html", html)

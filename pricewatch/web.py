@@ -18,6 +18,7 @@ import logging
 import mimetypes
 import re
 import secrets
+import threading
 import time
 from decimal import Decimal
 from html import escape
@@ -25,7 +26,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from . import __version__, chart, fair
 from .agent import PriceAgent
@@ -38,6 +39,18 @@ from .util import (FORM_UNITS, clean_url, domain_of, extract_url, fmt_price, hum
                    parse_frequency, parse_price)
 
 log = logging.getLogger("pricewatch.web")
+sec_log = logging.getLogger("pricewatch.security")
+
+SECURITY_TXT = """Contact: {source}/security/advisories/new
+Policy: {source}/blob/main/SECURITY.md
+Preferred-Languages: en
+Expires: 2027-12-31T23:59:59Z
+"""
+
+
+def _human_wait(seconds: int) -> str:
+    m = (seconds + 59) // 60
+    return f"{m} minute{'s' if m != 1 else ''}"
 STATIC = Path(__file__).parent / "static"
 SYMBOLS = {"GBP": "£", "USD": "$", "EUR": "€", "JPY": "¥", "INR": "₹"}
 RANGES = {"7d": 7, "30d": 30, "90d": 90, "1y": 365, "all": None}
@@ -81,14 +94,51 @@ class App:
         self.fair = fair_runner or fair.FairRunner(settings, db)
         self._csrf_key = secrets.token_bytes(32)  # per-process; never stored
         self.allowed_hosts = {"127.0.0.1", "localhost", "[::1]", settings.host, *settings.allowed_hosts}
+        self._fails: dict[str, list[float]] = {}   # client address -> recent wrong-token times
+        self._fails_lock = threading.Lock()
 
     # ------------------------------------------------------------ security helpers
     def csrf_token(self) -> str:
         return hmac.new(self._csrf_key, b"csrf", hashlib.sha256).hexdigest()
 
-    def session_value(self) -> str:
-        return hmac.new(self.s.access_token.reveal().encode(), b"pricewatch-session",
-                        hashlib.sha256).hexdigest()
+    # -- sessions: a random id per sign-in, stored only as a hash, tied to the current token
+    SESSION_TTL = 30 * 24 * 3600
+
+    def token_fp(self) -> str:
+        return hashlib.sha256(b"pricewatch-token-fp:" + self.s.access_token.reveal().encode()).hexdigest()[:24]
+
+    @staticmethod
+    def _sid_hash(raw: str) -> str:
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    def new_session(self, user_agent: str | None) -> str:
+        raw = secrets.token_urlsafe(32)
+        self.db.add_session(self._sid_hash(raw), self.token_fp(), device_label(user_agent), self.SESSION_TTL)
+        return raw
+
+    def session_hash(self, cookie_header: str | None) -> str | None:
+        c = SimpleCookie()
+        try:
+            c.load(cookie_header or "")
+        except Exception:
+            return None
+        v = c.get("pw_auth")
+        return self._sid_hash(v.value) if v and v.value else None
+
+    # -- wrong-token limit: 5 tries per client per 5 minutes
+    LOGIN_TRIES, LOGIN_WINDOW = 5, 300
+
+    def login_wait(self, client: str) -> int:
+        """Seconds until `client` may try again (0 = now)."""
+        t = time.time()
+        with self._fails_lock:
+            recent = [x for x in self._fails.get(client, []) if t - x < self.LOGIN_WINDOW]
+            self._fails[client] = recent
+            return int(recent[0] + self.LOGIN_WINDOW - t) + 1 if len(recent) >= self.LOGIN_TRIES else 0
+
+    def login_failed(self, client: str) -> None:
+        with self._fails_lock:
+            self._fails.setdefault(client, []).append(time.time())
 
     def host_ok(self, host_header: str | None) -> bool:
         if not host_header:
@@ -108,13 +158,22 @@ class App:
     def cookie_ok(self, cookie_header: str | None) -> bool:
         if not self.s.access_token:
             return True
-        c = SimpleCookie()
-        try:
-            c.load(cookie_header or "")
-        except Exception:
-            return False
-        v = c.get("pw_auth")
-        return bool(v) and hmac.compare_digest(v.value, self.session_value())
+        h = self.session_hash(cookie_header)
+        return bool(h) and self.db.session_valid(h, self.token_fp())
+
+
+def device_label(ua: str | None) -> str:
+    """A plain label for the signed-in devices list, e.g. "iPhone · Safari"."""
+    ua = ua or ""
+    device = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                                  ("Macintosh", "Mac"), ("Windows", "Windows"), ("Linux", "Linux"))
+                   if k in ua), "Device")
+    browser = next((n for k, n in (("Edg/", "Edge"), ("Firefox/", "Firefox"), ("FxiOS", "Firefox"),
+                                   ("CriOS", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+                    if k in ua), "browser")
+    if "Shortcuts" in ua or ("CFNetwork" in ua and browser == "browser"):
+        browser = "Shortcut"
+    return f"{device} · {browser}"
 
 
 # ======================================================================= HTML
@@ -122,13 +181,15 @@ class App:
 def layout(app: App, title: str, body: str, flash: str = "", auto_refresh: int = 0) -> str:
     fl = f'<div class="flash">{e(flash)}</div>' if flash else ""
     meta_refresh = f'<meta http-equiv="refresh" content="{int(auto_refresh)}">' if auto_refresh else ""
+    logout = (f'<form method="post" action="/logout" class="inline">{csrf_field(app)}'
+              f'<button class="link">Log out</button></form>') if app.s.access_token and title != "Sign in" else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta_refresh}
 <title>{e(title)} · PriceWatch</title>
 <link rel="stylesheet" href="/static/app.css"><link rel="manifest" href="/manifest.webmanifest">
 <script src="/static/app.js" defer></script></head><body>
 <header><a class="brand" href="/">PriceWatch</a>
-<nav><a href="/">Watchlist</a><a href="/search">Search</a><a href="/share">Share setup</a></nav></header>
+<nav><a href="/">Watchlist</a><a href="/search">Search</a><a href="/share">Share setup</a>{logout}</nav></header>
 <main>{fl}{body}</main>
 <footer>PriceWatch v{__version__} · runs locally · free software under the
 <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="noopener noreferrer">AGPL-3.0</a> ·
@@ -622,7 +683,23 @@ BOOKMARKLET_JS = (
 )
 
 
-def page_share(app: App, base: str) -> str:
+def sessions_card(app: App, current: str | None) -> str:
+    if not app.s.access_token:
+        return ""
+    rows = "".join(
+        f'<tr><td>{e(r["label"])}{" <b>(this device)</b>" if r["id_hash"] == current else ""}</td>'
+        f'<td>{ago(r["last_seen"])}</td><td><form method="post" action="/sessions/end">{csrf_field(app)}'
+        f'<input type="hidden" name="id" value="{e(r["id_hash"])}"><button class="link">Sign out</button>'
+        f'</form></td></tr>' for r in app.db.sessions(app.token_fp()))
+    return f"""<section class="card"><h2>Signed-in devices</h2>
+<table class="list"><thead><tr><th scope="col">Device</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+<tbody>{rows or '<tr><td colspan="3" class="empty">None</td></tr>'}</tbody></table>
+<form method="post" action="/sessions/end-all" class="row" style="margin-top:.75rem">{csrf_field(app)}
+<button class="danger">Sign out all devices</button></form>
+<p class="muted">Changing the access token (<code>python3 -m pricewatch set-token</code>) also signs every device out.</p></section>"""
+
+
+def page_share(app: App, base: str, current: str | None = None, flash: str = "") -> str:
     bm = "javascript:" + BOOKMARKLET_JS.replace("__BASE__", base)
     body = f"""<section class="card"><h1>Share links into PriceWatch</h1>
 <h2>Desktop: bookmarklet</h2>
@@ -642,7 +719,7 @@ compare it with what anonymous shoppers get. Only the link and that price are se
 set <code>PW_HOST</code>, <code>PW_ALLOWED_HOSTS</code> and <code>PW_ACCESS_TOKEN</code> first.
 API status: <b>{'enabled' if app.s.access_token else 'disabled (no PW_ACCESS_TOKEN set)'}</b>.</p>
 </section>"""
-    return layout(app, "Share setup", body)
+    return layout(app, "Share setup", body + sessions_card(app, current), flash)
 
 
 def page_login(app: App, flash="") -> str:
@@ -705,9 +782,9 @@ def make_handler(app: App):
             self.html(layout(app, "Not found", "<h1>Not found</h1>"), 404)
 
         def form(self) -> dict[str, str]:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY:
-                raise ValueError("Request too large")
+            n = int(self.headers.get("Content-Length") or 0)   # ValueError if not a number
+            if n < 0 or n > MAX_BODY:
+                raise ValueError("Bad request size")
             raw = self.rfile.read(n).decode("utf-8", errors="replace")
             if "json" in (self.headers.get("Content-Type") or ""):
                 data = json.loads(raw or "{}")
@@ -723,7 +800,8 @@ def make_handler(app: App):
                 # reached through a proxy such as `tailscale serve` but no token is set
                 self.send_error(HTTPStatus.FORBIDDEN, "Set PW_ACCESS_TOKEN to use PriceWatch from other devices")
                 return False
-            if path.startswith("/static/") or path in ("/login", "/manifest.webmanifest", "/healthz"):
+            if path.startswith("/static/") or path in ("/login", "/manifest.webmanifest", "/healthz",
+                                                       "/.well-known/security.txt"):
                 return True
             if path.startswith("/api/"):
                 if app.bearer_ok(self.headers.get("Authorization")):
@@ -736,6 +814,13 @@ def make_handler(app: App):
                 return True
             self.redirect("/login")
             return False
+
+        def client_ip(self) -> str:
+            return self.client_address[0] if self.client_address else "?"
+
+        def session_cookie(self, value: str, max_age: int) -> str:
+            secure = "; Secure" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else ""
+            return f"pw_auth={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}"
 
         def csrf_ok(self, f: dict) -> bool:
             origin = self.headers.get("Origin")
@@ -754,6 +839,11 @@ def make_handler(app: App):
                     return self.html(page_index(app, qs.get("msg", "")))
                 if path == "/healthz":
                     return self.json({"ok": True})
+                if path == "/.well-known/security.txt":
+                    b = SECURITY_TXT.format(source=app.s.source_url).encode()
+                    self._headers(200, "text/plain; charset=utf-8", length=len(b))
+                    self.wfile.write(b)
+                    return
                 if path == "/add":
                     raw = " ".join(qs.get(k, "") for k in ("url", "text", "title"))
                     if not extract_url(raw) and raw.strip():  # words, not a link: search for it
@@ -767,7 +857,8 @@ def make_handler(app: App):
                     return self.html(page_search(app, qs.get("q", "")))
                 if path == "/share":
                     base = f"http://{self.headers.get('Host')}"
-                    return self.html(page_share(app, base))
+                    return self.html(page_share(app, base, app.session_hash(self.headers.get("Cookie")),
+                                                qs.get("msg", "")))
                 if path == "/login":
                     return self.html(page_login(app))
                 if path.startswith("/items/"):
@@ -815,12 +906,36 @@ def make_handler(app: App):
                 return self.html(layout(app, "Forbidden", "<h1>Form expired</h1><p>Reload and try again.</p>"), 403)
 
             if path == "/login":
+                client = self.client_ip()
+                wait = app.login_wait(client)
+                if wait:
+                    sec_log.warning("event=login_locked client=%s", client)
+                    return self.html(page_login(app, f"Too many wrong tries. You can try again in "
+                                                     f"{_human_wait(wait)}."), 429)
                 tok = f.get("token", "")
-                if app.s.access_token and hmac.compare_digest(tok, app.s.access_token.reveal()):
-                    return self.redirect("/", {"Set-Cookie": f"pw_auth={app.session_value()}; HttpOnly; "
-                                                             f"SameSite=Strict; Path=/; Max-Age=2592000"})
+                if app.s.access_token and hmac.compare_digest(tok.encode(), app.s.access_token.reveal().encode()):
+                    raw = app.new_session(self.headers.get("User-Agent"))
+                    sec_log.info("event=login_ok client=%s", client)
+                    return self.redirect("/", {"Set-Cookie": self.session_cookie(raw, app.SESSION_TTL)})
+                app.login_failed(client)
+                sec_log.warning("event=login_failed client=%s", client)
                 time.sleep(1)
                 return self.html(page_login(app, "Wrong token."), 401)
+
+            if path == "/logout":
+                h = app.session_hash(self.headers.get("Cookie"))
+                if h:
+                    app.db.end_session(h)
+                return self.redirect("/login", {"Set-Cookie": self.session_cookie("", 0)})
+
+            if path == "/sessions/end":
+                app.db.end_session(f.get("id", ""))
+                return self.redirect("/share?msg=" + quote("Signed that device out."))
+
+            if path == "/sessions/end-all":
+                n = app.db.end_all_sessions()
+                sec_log.warning("event=sessions_ended count=%s", n)
+                return self.redirect("/login", {"Set-Cookie": self.session_cookie("", 0)})
 
             if path == "/items":
                 return self.create_item(f)

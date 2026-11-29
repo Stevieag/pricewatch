@@ -31,6 +31,22 @@ jobs:
       # GitHub's Ubuntu runners ship Google Chrome, so the browser-fallback tests run too
       - run: python -m unittest discover -s tests -v
 
+  # Your Mac's path: macOS with Firefox, so the Firefox (Marionette) fallback and its guard
+  # proxy are tested too. Not a required check; Python 3.9 compatibility is covered above.
+  tests-macos-firefox:
+    name: tests (macOS, Firefox)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+      - run: brew install --cask firefox
+      - run: python -m unittest discover -s tests -v
+
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10

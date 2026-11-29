@@ -16,8 +16,11 @@ Every outbound request to a *product page* goes through ``safe_get``, which:
 """
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import re
+import threading
+import time
 import socket
 import ssl
 import urllib.error
@@ -42,6 +45,116 @@ class FetchResult:
     status: int
     content_type: str
     text: str
+    etag: str = ""            # validators for "has this changed?" requests next time
+    last_modified: str = ""
+
+
+# ------------------------------------------------------------------ politeness, per shop
+#
+# One request at a time per shop, at least PW_SHOP_MIN_GAP_SECONDS apart (checks, the agent
+# and Fair Price share this). A 429/503 answer makes PriceWatch wait as long as the shop asks
+# (Retry-After), else back off exponentially; the next request to that shop fails fast with
+# a friendly message instead of hammering it. Kept in memory: a restart starts fresh.
+
+def shop_key(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _retry_after(value: str | None) -> float | None:
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError):
+        return None
+
+
+class ShopLimiter:
+    MAX_BACKOFF = 3600.0
+
+    def __init__(self, min_gap: float = 0.0, clock=time.monotonic, sleep=time.sleep):
+        self.min_gap, self.clock, self.sleep = min_gap, clock, sleep
+        self._guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+        self._last: dict[str, float] = {}
+        self._until: dict[str, float] = {}
+        self._fails: dict[str, int] = {}
+
+    def _lock(self, key: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(key, threading.Lock())
+
+    def busy_for(self, url: str) -> float:
+        return max(0.0, self._until.get(shop_key(url), 0.0) - self.clock())
+
+    @contextlib.contextmanager
+    def slot(self, url: str):
+        key = shop_key(url)
+        if key in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            yield            # this computer (only reachable in tests): not a shop to be polite to
+            return
+        with self._lock(key):
+            wait = self.busy_for(url)
+            if wait > 0:
+                mins = max(1, int(wait // 60) + (1 if wait % 60 else 0))
+                raise FetchError(f"{key} asked PriceWatch to slow down; it will try again in about "
+                                 f"{mins} minute{'s' if mins != 1 else ''}.")
+            gap = self._last.get(key, -1e18) + self.min_gap - self.clock()
+            if gap > 0:
+                if ON_WAIT and gap >= 2:
+                    ON_WAIT(key, gap)
+                self.sleep(gap)
+            try:
+                yield
+            finally:
+                self._last[key] = self.clock()
+
+    def slow_down(self, url: str, retry_after: str | None = None) -> None:
+        key = shop_key(url)
+        n = self._fails.get(key, 0) + 1
+        self._fails[key] = n
+        asked = _retry_after(retry_after)
+        delay = asked if asked is not None else 60.0 * 2 ** (n - 1)
+        self._until[key] = self.clock() + min(self.MAX_BACKOFF, max(30.0, delay))
+
+    def ok(self, url: str) -> None:
+        key = shop_key(url)
+        self._fails.pop(key, None)
+        self._until.pop(key, None)
+
+
+LIMITER = ShopLimiter()
+ON_WAIT = None   # callback(shop, seconds) set by the CLI to show "waiting for <shop>…"
+
+# Green: remember for a week which shops only answer a real browser, so a plain request
+# that is bound to fail isn't sent first every time. Plus simple daily counters.
+NEEDS_BROWSER_DAYS = 7
+_needs_browser: dict[str, float] = {}
+STATS: dict[str, dict[str, int]] = {}
+
+
+def count(event: str) -> None:
+    day = time.strftime("%Y-%m-%d")
+    for old in [d for d in STATS if d != day][:-6]:   # keep about a week
+        STATS.pop(old, None)
+    STATS.setdefault(day, {}).setdefault(event, 0)
+    STATS[day][event] += 1
+
+
+def needs_browser(url: str) -> bool:
+    return _needs_browser.get(shop_key(url), 0) > time.time()
+
+
+def remember_needs_browser(url: str, yes: bool = True) -> None:
+    if yes:
+        _needs_browser[shop_key(url)] = time.time() + NEEDS_BROWSER_DAYS * 86400
+    else:
+        _needs_browser.pop(shop_key(url), None)
 
 
 UPSTREAM_PROXY = ""   # set by configure(); empty = connect directly, ignoring env proxies
@@ -52,6 +165,7 @@ def configure(settings) -> None:
     global UPSTREAM_PROXY
     proxy = getattr(settings, "upstream_proxy", None)
     UPSTREAM_PROXY = proxy.reveal() if proxy else ""
+    LIMITER.min_gap = float(getattr(settings, "shop_min_gap_seconds", 0) or 0)
 
 
 def check_url_allowed(url: str, allow_private: bool = False, allow_hosts: tuple = ()) -> None:
@@ -87,27 +201,83 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def safe_get(url: str, *, user_agent: str, timeout: int = 20,
              allow_private: bool = False, accept_language: str = "en-GB,en;q=0.9",
-             form: dict | None = None, allow_hosts: tuple = ()) -> FetchResult:
+             form: dict | None = None, allow_hosts: tuple = (),
+             validators: tuple[str, str] | None = None) -> FetchResult:
     """GET a page (or POST `form`, for a shop's own price lookup), with the SSRF guard on every
     hop. A POST is never re-sent to a redirect target."""
-    opener = _opener(allow_private, tuple(allow_hosts))
+    check_url_allowed(url, allow_private, allow_hosts)
+    with LIMITER.slot(url):
+        count("fetches")
+        res = _safe_get(url, user_agent, timeout, allow_private, accept_language, form,
+                        tuple(allow_hosts), validators)
+    LIMITER.ok(url)
+    return res
+
+
+_robots: dict[str, tuple[float, object]] = {}
+ROBOTS_TTL = 86400
+
+
+def robots_allows(url: str, *, user_agent: str, timeout: int = 10, allow_private: bool = False,
+                  allow_hosts: tuple = ()) -> bool:
+    """Does the shop's robots.txt allow automated visits to this page? Used for shops the
+    agent finds itself (links the user adds are like visiting them, so they're exempt).
+    Fetched through the same guard, cached a day per shop; no robots.txt means allowed."""
+    import urllib.robotparser
+    p = urlsplit(url)
+    origin = f"{p.scheme}://{p.netloc}"
+    hit = _robots.get(origin)
+    if hit and hit[0] > time.time():
+        rp = hit[1]
+    else:
+        rp = urllib.robotparser.RobotFileParser()
+        try:
+            res = safe_get(origin + "/robots.txt", user_agent=user_agent, timeout=timeout,
+                           allow_private=allow_private, allow_hosts=allow_hosts)
+            rp.parse(res.text.splitlines() if "html" not in res.content_type else [])
+        except FetchError:
+            rp.parse([])          # unreachable or missing: nothing is disallowed
+        _robots[origin] = (time.time() + ROBOTS_TTL, rp)
+    return rp.can_fetch("PriceWatch", url)
+
+
+def _safe_get(url, user_agent, timeout, allow_private, accept_language, form, allow_hosts,
+              validators) -> FetchResult:
+    opener = _opener(allow_private, allow_hosts)
+    deadline = time.monotonic() + timeout      # one deadline for every hop and the body
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         check_url_allowed(current, allow_private, allow_hosts)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise FetchError("The shop took too long to answer.")
         data = urllib.parse.urlencode(form).encode() if form is not None else None
-        req = urllib.request.Request(current, data=data, headers={
+        headers = {
             "User-Agent": user_agent,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             "Upgrade-Insecure-Requests": "1",
             "Accept-Language": accept_language,
-        })
+        }
+        if validators and form is None and current == url:
+            etag, modified = validators
+            if etag:
+                headers["If-None-Match"] = etag
+            if modified:
+                headers["If-Modified-Since"] = modified
+        req = urllib.request.Request(current, data=data, headers=headers)
         try:
-            resp = opener.open(req, timeout=timeout)
+            resp = opener.open(req, timeout=max(1.0, left))
         except urllib.error.HTTPError as e:
+            if e.code == 304:                    # unchanged since the validators were saved
+                count("not_modified")
+                return FetchResult(current, 304, "", "", e.headers.get("ETag") or "",
+                                   e.headers.get("Last-Modified") or "")
             if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location") and form is None:
                 current = urllib.parse.urljoin(current, e.headers["Location"])
                 continue
             host = urlsplit(current).hostname
+            if e.code in (429, 503):
+                LIMITER.slow_down(url, e.headers.get("Retry-After"))
             if e.code in (401, 403, 429, 503):
                 raise FetchError(f"{host} blocked the automated request (HTTP {e.code}). "
                                  "Some shops use bot protection; see README > Troubleshooting.") from None
@@ -118,12 +288,22 @@ def safe_get(url: str, *, user_agent: str, timeout: int = 20,
                 raise FetchError(str(reason)) from None
             raise FetchError(f"Network error: {reason}") from None
         with resp:
-            data = resp.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise FetchError("Page too large.")
+            chunks, size = [], 0
+            while True:
+                if time.monotonic() > deadline:
+                    raise FetchError("The shop took too long to answer.")
+                chunk = resp.read1(65536) if hasattr(resp, "read1") else resp.read(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise FetchError("Page too large.")
+                chunks.append(chunk)
+            data = b"".join(chunks)
             ctype = resp.headers.get("Content-Type", "")
             charset = resp.headers.get_content_charset() or "utf-8"
-            return FetchResult(current, resp.status, ctype, data.decode(charset, errors="replace"))
+            return FetchResult(current, resp.status, ctype, data.decode(charset, errors="replace"),
+                               resp.headers.get("ETag") or "", resp.headers.get("Last-Modified") or "")
     raise FetchError("Too many redirects.")
 
 
@@ -192,7 +372,8 @@ def browser_get(url: str, *, browser: str, user_agent: str, timeout: int = 45,
     every request it makes (local addresses included): a page can't reach this computer's
     services or the home network."""
     check_url_allowed(url, allow_private, allow_hosts)
-    with BROWSER_SLOTS, GuardProxy(allow_private, tuple(allow_hosts)) as proxy:
+    with LIMITER.slot(url), BROWSER_SLOTS, GuardProxy(allow_private, tuple(allow_hosts)) as proxy:
+        count("browser_launches")
         return _browser_get(url, browser=browser, user_agent=user_agent, timeout=timeout,
                             allow_private=allow_private, accept_language=accept_language,
                             override_ua=override_ua, proxy_port=proxy.port, allow_hosts=tuple(allow_hosts))

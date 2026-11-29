@@ -158,8 +158,7 @@ class ProxyTest(unittest.TestCase):
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
 
 
-@unittest.skipUnless(find_browser() and "firefox" not in (find_browser() or ""), "needs Chrome/Edge/Brave/Chromium")
-class BrowserCantReachLocalServicesTest(unittest.TestCase):
+class _LocalServicePage(unittest.TestCase):
     """A shop page whose script calls a local 'Ollama': the call must never arrive."""
 
     def setUp(self):
@@ -174,6 +173,9 @@ class BrowserCantReachLocalServicesTest(unittest.TestCase):
         self.shop = Server(page)
         self.addCleanup(self.shop.close)
 
+
+@unittest.skipUnless(find_browser() and "firefox" not in (find_browser() or ""), "needs Chrome/Edge/Brave/Chromium")
+class BrowserCantReachLocalServicesTest(_LocalServicePage):
     def test_blocked_through_the_proxy(self):
         res = browser_get(f"http://127.0.0.1:{self.shop.port}/product", browser=find_browser(),
                           user_agent="Mozilla/5.0", timeout=40,
@@ -187,6 +189,39 @@ class BrowserCantReachLocalServicesTest(unittest.TestCase):
         test above fails if the browser stops going through the guard."""
         browser_get(f"http://127.0.0.1:{self.shop.port}/product", browser=find_browser(),
                     user_agent="Mozilla/5.0", timeout=40, allow_private=True)
+        time.sleep(0.5)
+        self.assertTrue(self.ollama.hits)
+
+
+def _firefox() -> str | None:
+    import os
+    import shutil
+
+    from pricewatch.fetcher import FIREFOX_CANDIDATES
+    for c in FIREFOX_CANDIDATES:
+        c = os.path.expanduser(c)
+        path = c if os.path.isabs(c) and os.path.isfile(c) else shutil.which(c)
+        if path:
+            return path
+    return None
+
+
+@unittest.skipUnless(_firefox(), "needs Firefox (runs in the macOS CI job)")
+class FirefoxCantReachLocalServicesTest(_LocalServicePage):
+    """The same check through Firefox (Marionette) and its proxy settings."""
+
+    def _get(self, **kw):
+        return browser_get(f"http://127.0.0.1:{self.shop.port}/product", browser=_firefox(),
+                           user_agent="Mozilla/5.0", timeout=90, **kw)
+
+    def test_blocked_through_the_proxy(self):
+        res = self._get(allow_hosts=(f"127.0.0.1:{self.shop.port}",))
+        self.assertIn("579", res.text)
+        time.sleep(0.5)
+        self.assertEqual(self.ollama.hits, [], "the shop page reached a local service")
+
+    def test_control_the_script_does_run(self):
+        self._get(allow_private=True)
         time.sleep(0.5)
         self.assertTrue(self.ollama.hits)
 

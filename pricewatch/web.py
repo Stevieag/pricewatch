@@ -1035,6 +1035,8 @@ def make_handler(app: App):
                                       interval_minutes=it["interval_minutes"], parent_id=iid,
                                       source="you", review="confirmed",
                                       review_note="Added by you from the agent's skipped list")
+                if k["price"] is None:   # never read (e.g. robots.txt): check it now, as you asked
+                    app.db.force_due(aid)
                 app.db.record_feedback(app.db.get_item(aid), "correct", "added from skipped list",
                                        domain_of(k["url"]))
                 return self.redirect(back + "?" + urlencode({"msg": f"Added {domain_of(k['url'])} - it now counts as a price for this product."}))

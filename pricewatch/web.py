@@ -180,19 +180,72 @@ def device_label(ua: str | None) -> str:
 
 # ======================================================================= HTML
 
+LOGO = ('<svg class="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" focusable="false">'
+        '<rect x="2" y="2" width="24" height="24" rx="7" class="logo-bg"/>'
+        '<path d="M8 17l4-4 3 3 5-6" fill="none" stroke="#fff" stroke-width="2.4" '
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>')
+CVD_ICON = ('<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">'
+            '<circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>'
+            '<path d="M10 2a8 8 0 0 1 0 16z" fill="currentColor"/></svg>')
+
+# Display preferences live in a cookie and are applied by the server, so they work with no
+# JavaScript and survive reloads. The page carries these placeholders; Handler.html() fills them.
+PREFS_ATTRS, PREFS_CONTROLS = "<!--pw-prefs-attrs-->", "<!--pw-prefs-controls-->"
+THEMES = (("auto", "Auto"), ("light", "Light"), ("dark", "Dark"))
+
+
+def parse_prefs(cookie_header: str | None) -> dict:
+    prefs = {"theme": "auto", "cvd": False}
+    c = SimpleCookie()
+    try:
+        c.load(cookie_header or "")
+    except Exception:
+        return prefs
+    raw = c.get("pw_prefs")
+    for part in (raw.value if raw else "").split("."):
+        k, _, v = part.partition("-")
+        if k == "theme" and v in {t for t, _ in THEMES}:
+            prefs["theme"] = v
+        elif k == "cvd":
+            prefs["cvd"] = v == "1"
+    return prefs
+
+
+def prefs_cookie(prefs: dict) -> str:
+    return (f"pw_prefs=theme-{prefs['theme']}.cvd-{1 if prefs['cvd'] else 0}; Path=/; "
+            f"Max-Age={365 * 86400}; SameSite=Strict; HttpOnly")
+
+
+def render_prefs(html: str, app: App, prefs: dict, path: str) -> str:
+    attrs = f' data-theme="{prefs["theme"]}" data-cvd="{1 if prefs["cvd"] else 0}"'
+    theme_buttons = "".join(
+        f'<button type="submit" name="theme" value="{k}" aria-pressed="{str(prefs["theme"] == k).lower()}">'
+        f'{label}</button>' for k, label in THEMES)
+    on = prefs["cvd"]
+    controls = (f'<form method="post" action="/prefs" class="display" aria-label="Display settings">'
+                f'{csrf_field(app)}<input type="hidden" name="back" value="{e(path)}">'
+                f'<span class="seg" role="group" aria-label="Theme">{theme_buttons}</span>'
+                f'<button type="submit" name="cvd" value="{0 if on else 1}" class="cvd-toggle" '
+                f'aria-pressed="{str(on).lower()}">{CVD_ICON}<span>Colour-blind friendly: '
+                f'{"On" if on else "Off"}</span></button></form>')
+    return html.replace(PREFS_ATTRS, attrs, 1).replace(PREFS_CONTROLS, controls, 1)
+
+
 def layout(app: App, title: str, body: str, flash: str = "", auto_refresh: int = 0) -> str:
-    fl = f'<div class="flash">{e(flash)}</div>' if flash else ""
+    fl = f'<div class="flash" role="status">{e(flash)}</div>' if flash else ""
     meta_refresh = f'<meta http-equiv="refresh" content="{int(auto_refresh)}">' if auto_refresh else ""
     logout = (f'<form method="post" action="/logout" class="inline">{csrf_field(app)}'
               f'<button class="link">Log out</button></form>') if app.s.access_token and title != "Sign in" else ""
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="en-GB"{PREFS_ATTRS}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta_refresh}
 <title>{e(title)} · PriceWatch</title>
 <link rel="stylesheet" href="/static/app.css"><link rel="manifest" href="/manifest.webmanifest">
 <script src="/static/app.js" defer></script></head><body>
-<header><a class="brand" href="/">PriceWatch</a>
-<nav><a href="/">Watchlist</a><a href="/search">Search</a><a href="/share">Share setup</a>{logout}</nav></header>
-<main>{fl}{body}</main>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="bar"><a class="brand" href="/">{LOGO}<span>PriceWatch</span></a>
+<nav aria-label="Main"><a href="/">Watchlist</a><a href="/search">Search</a><a href="/share">Share setup</a>{logout}</nav></div>
+{PREFS_CONTROLS}</header>
+<main id="main" tabindex="-1">{fl}{body}</main>
 <footer>PriceWatch v{__version__} · runs locally · free software under the
 <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="noopener noreferrer">AGPL-3.0</a> ·
 <a href="{e(app.s.source_url)}" rel="noopener noreferrer">Source code</a> ·
@@ -258,7 +311,8 @@ def page_index(app: App, flash="") -> str:
             d = Decimal(cur) - Decimal(it["first_price"])
             if d:
                 cls = "down" if d < 0 else "up"
-                change = f'<span class="{cls}">{"▼" if d < 0 else "▲"} {fmt_price(abs(d), it["currency"])}</span>'
+                change = (f'<span class="{cls}"><span aria-hidden="true">{"▼" if d < 0 else "▲"}</span> '
+                          f'{fmt_price(abs(d), it["currency"])} {"lower" if d < 0 else "higher"}</span>')
         best = ""
         flag = ""
         if it["best_alt_price"] is not None:
@@ -272,7 +326,7 @@ def page_index(app: App, flash="") -> str:
         if kind == "hit":
             hits.append(it)
         alert_cell = f"""<form method="post" action="/items/{it['id']}/target" class="alert-form">{csrf_field(app)}
-<input type="text" name="target" inputmode="decimal" value="{e(it['target_price'] or '')}"
+<input type="text" name="target" inputmode="decimal" value="{e(it['target_price'] or '')}" aria-label="Alert price"
  placeholder="none" aria-label="Alert price for {e(it['title'] or domain_of(it['url']))}" size="7">
 <button class="small">Set</button></form>{f'<div class="alert-{kind}">{e(alert_text)}</div>' if alert_text else ''}"""
         status = (f'<span class="badge warn" title="{e(it["last_error"])}">⚠ check failed</span>'
@@ -282,14 +336,14 @@ def page_index(app: App, flash="") -> str:
         if it["pending_price"] is not None:
             status = f'<a class="badge warn" href="/items/{it["id"]}" title="{e(it["review_note"])}">⚠ check price</a>'
         rows.append(f"""<tr{' class="row-cheaper"' if flag else ''}>
-<td><a href="/items/{it['id']}">{e(it['title'] or domain_of(it['url']))}</a>
+<td data-label="Product"><a href="/items/{it['id']}">{e(it['title'] or domain_of(it['url']))}</a>
   <div class="muted">{e(domain_of(it['url']))}{'' if it['active'] else ' · paused'}</div></td>
-<td class="num">{e(fmt_price(cur, it['currency']))}</td><td class="num">{change}</td>
-<td class="num">{best}<div class="muted">{it['alt_count']} alt.{f' · <a href="/items/{it["id"]}">⚠ {it["review_count"]} to check</a>' if it["review_count"] else ''}</div></td>
-<td class="alert-col">{alert_cell}</td>
-<td>{e(human_interval(it['interval_minutes']))}<div class="muted">{status}</div></td></tr>""")
-    table = (f"""<table class="list"><thead><tr><th>Product</th><th class="num">Price</th>
-<th class="num">Change</th><th class="num">Best elsewhere</th><th>Alert at or below</th><th>Checks</th></tr></thead>
+<td class="num" data-label="Price">{e(fmt_price(cur, it['currency']))}</td><td class="num" data-label="Change">{change}</td>
+<td class="num" data-label="Best elsewhere">{best}<div class="muted">{it['alt_count']} alt.{f' · <a href="/items/{it["id"]}">⚠ {it["review_count"]} to check</a>' if it["review_count"] else ''}</div></td>
+<td class="alert-col" data-label="Alert at or below">{alert_cell}</td>
+<td data-label="Checks">{e(human_interval(it['interval_minutes']))}<div class="muted">{status}</div></td></tr>""")
+    table = (f"""<table class="list"><caption class="sr-only">Your products</caption><thead><tr><th scope="col">Product</th><th scope="col" class="num">Price</th>
+<th scope="col" class="num">Change</th><th scope="col" class="num">Best elsewhere</th><th scope="col">Alert at or below</th><th scope="col">Checks</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table>""" if rows else
              '<p class="empty">Nothing watched yet. Paste a product link above, or set up sharing.</p>')
 
@@ -312,11 +366,12 @@ def page_index(app: App, flash="") -> str:
         refresh = (f'<form method="post" action="/refresh-all" class="row">{csrf_field(app)}'
                    f'<button{" disabled" if pending else ""}>'
                    f'{f"Checking {pending} listing(s)…" if pending else "↻ Refresh all prices"}</button>'
-                   + ('<span class="muted">This page updates itself until the checks finish.</span>' if pending else '')
+                   + (f'<span class="muted" role="status">Checking {pending} listing(s). This page updates itself '
+                      f'until the checks finish.</span>' if pending else '')
                    + '</form>')
     body = f"""{banner}<section class="card"><h1>Watch a price</h1>
 <form method="get" action="/add" class="row">
-<input type="text" name="text" placeholder="Paste a product link, or type a product to search for" required autofocus
+<input type="text" name="text" aria-label="Product link or name" placeholder="Paste a product link, or type a product to search for" required autofocus
  aria-label="Product link or search">
 <button>Go</button></form>
 <p class="muted">{'A link looks up its price. Words search the shops via your private SearXNG.' if app.agent.available
@@ -331,7 +386,7 @@ def page_search(app: App, q: str) -> str:
     from .review import looks_like_listing, not_a_shop
     q = " ".join((q or "").split())[:150]
     form = f"""<form method="get" action="/search" class="row">
-<input type="text" name="q" value="{e(q)}" placeholder="e.g. Black and Decker 1200W hover mower" required autofocus
+<input type="text" name="q" value="{e(q)}" aria-label="Search for a product" placeholder="e.g. Black and Decker 1200W hover mower" required autofocus
  aria-label="Search for a product"><button>Search</button></form>"""
     if not q:
         return layout(app, "Search", f'<section class="card"><h1>Search for a product</h1>{form}</section>')
@@ -499,7 +554,7 @@ def alt_row(app: App, a, parent_price=None) -> str:
 
 def price_form(app: App, it, label: str) -> str:
     return (f'<form method="post" action="/items/{it["id"]}/set-price" class="row">{csrf_field(app)}'
-            f'<input type="text" name="price" inputmode="decimal" size="9" required '
+            f'<input type="text" name="price" inputmode="decimal" size="9" required aria-label="Price" '
             f'aria-label="New price" placeholder="{e(it["current_price"] or "")}">'
             f'<button class="small">{e(label)}</button></form>')
 
@@ -576,7 +631,8 @@ def page_item(app: App, item_id: int, rng: str = "30d", flash="") -> str | None:
                     f'<pre class="log">{e(run["summary"] or "")}</pre>')
     agent_btn = (f'<form method="post" action="/items/{item_id}/search">{csrf_field(app)}'
                  f'<button {"disabled" if running or not app.agent.available else ""}>'
-                 f'{"Searching…" if running else "Find better prices"}</button></form>')
+                 f'{"Searching…" if running else "Find better prices"}</button>'
+                 f'{"<span class=sr-only role=status>Searching other shops</span>" if running else ""}</form>')
 
     fair_html = render_fair(app, it)
     err = f'<p class="flash">Last check failed: {e(it["last_error"])}</p>' if it["last_error"] else ""
@@ -617,7 +673,7 @@ def page_item(app: App, item_id: int, rng: str = "30d", flash="") -> str | None:
 {'<table class="list"><tbody>' + alt_rows + '</tbody></table>' if alts else '<p class="empty">No alternatives yet.</p>'}
 {skipped_html}{advice_html}
 <form method="post" action="/items/{item_id}/alternatives" class="row">{csrf_field(app)}
-<input type="text" name="url" placeholder="Add another shop's link yourself" required><button>Add</button></form>
+<input type="text" name="url" aria-label="Another shop's link" placeholder="Add another shop's link yourself" required><button>Add</button></form>
 </section>
 
 <section class="card"><h2>Settings</h2>
@@ -660,7 +716,7 @@ def render_fair(app: App, it) -> str:
 <div class="row">
 <form method="post" action="/items/{it['id']}/fair">{csrf_field(app)}<button {"disabled" if running else ""}>{"Checking…" if running else "Check as anonymous shoppers"}</button></form>
 <form method="post" action="/items/{it['id']}/seen" class="row">{csrf_field(app)}
-<input type="text" name="seen" inputmode="decimal" placeholder="Price you were shown" required><button>Compare</button></form>
+<input type="text" name="seen" inputmode="decimal" aria-label="Price you were shown" placeholder="Price you were shown" required><button>Compare</button></form>
 </div></section>"""
 
 
@@ -803,6 +859,7 @@ def make_handler(app: App):
             self.end_headers()
 
         def html(self, body: str, status=200, extra=None):
+            body = render_prefs(body, app, parse_prefs(self.headers.get("Cookie")), urlsplit(self.path).path)
             b = body.encode()
             self._headers(status, "text/html; charset=utf-8", extra, len(b))
             self.wfile.write(b)
@@ -838,7 +895,7 @@ def make_handler(app: App):
                 self.send_error(HTTPStatus.FORBIDDEN, "Set PW_ACCESS_TOKEN to use PriceWatch from other devices")
                 return False
             if path.startswith("/static/") or path in ("/login", "/manifest.webmanifest", "/healthz",
-                                                       "/.well-known/security.txt"):
+                                                       "/.well-known/security.txt", "/prefs"):
                 return True
             if path.startswith("/api/"):
                 if app.bearer_ok(self.headers.get("Authorization")):
@@ -960,6 +1017,17 @@ def make_handler(app: App):
                 sec_log.warning("event=login_failed client=%s", client)
                 time.sleep(1)
                 return self.html(page_login(app, "Wrong token."), 401)
+
+            if path == "/prefs":   # display settings: theme and colour-blind friendly colours
+                prefs = parse_prefs(self.headers.get("Cookie"))
+                if f.get("theme") in {t for t, _ in THEMES}:
+                    prefs["theme"] = f["theme"]
+                if f.get("cvd") in ("0", "1"):
+                    prefs["cvd"] = f["cvd"] == "1"
+                back = f.get("back") or "/"
+                if not back.startswith("/") or back.startswith("//") or "\\" in back:
+                    back = "/"
+                return self.redirect(back, {"Set-Cookie": prefs_cookie(prefs)})
 
             if path == "/logout":
                 h = app.session_hash(self.headers.get("Cookie"))

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Review queue
+- Shops the AI search finds are now **suggested**: they're checked, but don't count as cheaper or
+  trigger alerts until you accept them. A **Review** page (with a count in the menu) shows your
+  product and the found shop side by side, where the price was read from, and **Accept**, **Not
+  the same product** or **Wrong price**; the same one-click buttons sit under each suggested shop
+  on the product page. Shops added before this update keep their current status.
+
 ### Platforms
 - README says plainly that PriceWatch runs on macOS and Linux; Windows support is coming
   separately.

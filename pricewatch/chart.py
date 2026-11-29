@@ -45,6 +45,31 @@ def _time_ticks(t0: int, t1: int):
     return [(t, datetime.fromtimestamp(t, timezone.utc).astimezone().strftime(fmt)) for t in ticks]
 
 
+def marker(i: int, x: float, y: float) -> str:
+    """A different shape per line (circle, square, triangle, diamond…), so lines can be told
+    apart without colour."""
+    c = f"dot s{i + 1}"
+    shape = i % 4
+    if shape == 0:
+        return f'<circle class="{c}" cx="{x:.1f}" cy="{y:.1f}" r="5"/>'
+    if shape == 1:
+        return f'<rect class="{c}" x="{x - 4.5:.1f}" y="{y - 4.5:.1f}" width="9" height="9"/>'
+    if shape == 2:
+        return f'<path class="{c}" d="M{x:.1f},{y - 6:.1f} L{x + 6:.1f},{y + 4.5:.1f} L{x - 6:.1f},{y + 4.5:.1f} Z"/>'
+    return f'<path class="{c}" d="M{x:.1f},{y - 6:.1f} L{x + 6:.1f},{y:.1f} L{x:.1f},{y + 6:.1f} L{x - 6:.1f},{y:.1f} Z"/>'
+
+
+def summary(series: list[dict], sym: str = "") -> str:
+    """The chart in words, for screen readers: each line's first, lowest and latest price."""
+    parts = []
+    for s in series:
+        pts = sorted(s["points"])
+        first, last, low = pts[0][1], pts[-1][1], min(v for _, v in pts)
+        parts.append(f"{s['name']}: {_fmt_money(first, sym)} at first, lowest {_fmt_money(low, sym)}, "
+                     f"now {_fmt_money(last, sym)}")
+    return "Price history. " + "; ".join(parts) + "."
+
+
 def render(series: list[dict], currency_symbol: str = "") -> tuple[str, str]:
     """series: [{"name": str, "points": [(ts:int, price:float), ...]}]
     Returns (svg_markup, json_payload_for_hover)."""
@@ -69,7 +94,7 @@ def render(series: list[dict], currency_symbol: str = "") -> tuple[str, str]:
     Y = lambda v: M_T + (1 - (v - y0) / (y1 - y0)) * ph  # noqa: E731
 
     out = [f'<svg class="pw-chart" viewBox="0 0 {W} {H}" role="img" '
-           f'aria-label="Price history line chart" preserveAspectRatio="xMidYMid meet">']
+           f'aria-label="{escape(summary(series, currency_symbol))}" preserveAspectRatio="xMidYMid meet">']
     # grid + y labels (recessive)
     v = y0
     while v <= y1 + 1e-9:
@@ -91,7 +116,7 @@ def render(series: list[dict], currency_symbol: str = "") -> tuple[str, str]:
         d += f" H{X(t1):.1f}"
         out.append(f'<path class="line s{i + 1}" d="{d}"/>')
         lt, lv = pts[-1]
-        out.append(f'<circle class="dot s{i + 1}" cx="{X(t1):.1f}" cy="{Y(lv):.1f}" r="4"/>')
+        out.append(marker(i, X(t1), Y(lv)))
     # hover layer (populated by app.js)
     out.append(f'<line class="crosshair" x1="0" x2="0" y1="{M_T}" y2="{M_T + ph}" visibility="hidden"/>')
     out.append(f'<rect class="hit" x="{M_L}" y="{M_T}" width="{pw}" height="{ph}"/>')

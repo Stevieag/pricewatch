@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### New look and accessibility
+- Refreshed design: warm neutral background, one blue accent, logo, larger type and touch
+  targets, rounded cards; system fonts only (nothing downloaded).
+- **Theme switch** (Auto, Light, Dark) and a **Colour-blind friendly** button in the header,
+  saved in a cookie per device and applied by the server, so no JavaScript is needed.
+- Colour-blind mode: blue/orange instead of green/red everywhere, and dashed or dotted chart
+  lines. All chart lines now end in a different marker shape.
+- Accessibility (WCAG 2.2 AA): skip link, landmarks, visible focus, every field labelled, rises
+  and drops in words as well as arrows, a written chart summary for screen readers, status
+  announcements while checking or searching, `prefers-reduced-motion`, `prefers-contrast` and
+  forced colours respected. A test computes the contrast of every text colour in every theme.
+- On phones, the watchlist becomes labelled two-column cards.
+
 ### Running PriceWatch
 - **Backups:** the database is copied to `backups/` before any upgrade (last 5 kept), and
   `python3 -m pricewatch backup [path]` / `restore <file>` save and restore it. `restore`

@@ -82,6 +82,22 @@ For the AI profile, set these in your env file:
 `PW_SEARCH_PROVIDER=searxng`, `PW_LLM_PROVIDER=ollama`, and
 `SEARXNG_SECRET=$(openssl rand -hex 32)`.
 
+## Display and accessibility
+
+The header has a **Theme** switch (**Auto** follows your computer or phone, **Light**, **Dark**)
+and a **Colour-blind friendly** button. Colour-blind mode swaps green and red for blue and orange,
+and gives chart lines dashes as well as colours. Your choice is kept in a cookie on that device and
+works without JavaScript.
+
+PriceWatch aims for WCAG 2.2 AA:
+- every rise or drop has an arrow **and** words ("£5.00 lower"), so colour is never the only signal;
+- chart lines have different marker shapes, a written summary for screen readers, and a table view;
+- a **Skip to content** link, visible focus outlines, labelled fields and landmarks;
+- text contrast of at least 4.5:1 in every theme, checked by a test;
+- large touch targets; on phones, tables become labelled cards;
+- it follows *reduce motion*, *increase contrast* and *forced colours* settings, and works when
+  zoomed to 200%.
+
 ## v1 — Watch a price
 
 There are four ways to add a product:

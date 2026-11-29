@@ -155,6 +155,13 @@ change silently; Dependabot proposes updates as pull requests that must pass CI.
 - The Diagnostics page needs sign-in like every other page and shows no product names, links,
   prices, tokens or settings values; links inside error messages are replaced with `[link]`.
 
+## 6c. Windows
+
+File modes (`chmod 600`) don't apply on Windows; privacy there comes from keeping config,
+data, logs and backups under your user profile, which only your account can read by default.
+Checking whether the server runs uses `OpenProcess`/`GetExitCodeProcess` (never `os.kill(pid, 0)`,
+which ends a process on Windows); stopping uses Ctrl+Break, then `taskkill`.
+
 ## 7. Background running and start at login
 
 `pricewatch start` runs the server as your user, in the background, still bound to

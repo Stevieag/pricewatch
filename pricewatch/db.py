@@ -95,6 +95,14 @@ CREATE TABLE IF NOT EXISTS rejected (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (parent_id, url)
 );
+CREATE TABLE IF NOT EXISTS sessions (      -- sign-ins when an access token is set
+    id_hash    TEXT PRIMARY KEY,           -- sha256 of the random cookie value; never the value
+    token_fp   TEXT NOT NULL,              -- which access token it was made with
+    label      TEXT NOT NULL,              -- e.g. "iPhone · Safari"
+    created_at INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 """
 
 # columns added after 0.1.0; applied automatically to existing databases
@@ -346,6 +354,39 @@ class DB:
             c.execute("""INSERT INTO shop_advice(domain,add_params,updated_at) VALUES(?,?,?)
                          ON CONFLICT(domain) DO UPDATE SET add_params=excluded.add_params, updated_at=excluded.updated_at""",
                       (domain, params, now()))
+
+    # ------------------------------------------------------------------ sessions
+    def add_session(self, id_hash: str, token_fp: str, label: str, ttl: int) -> None:
+        t = now()
+        with self.tx() as c:
+            c.execute("DELETE FROM sessions WHERE expires_at < ?", (t,))
+            c.execute("INSERT INTO sessions(id_hash, token_fp, label, created_at, last_seen, expires_at) "
+                      "VALUES (?,?,?,?,?,?)", (id_hash, token_fp, label[:80], t, t, t + ttl))
+
+    def session_valid(self, id_hash: str, token_fp: str) -> bool:
+        t = now()
+        with self.tx() as c:
+            row = c.execute("SELECT token_fp, last_seen FROM sessions WHERE id_hash=? AND expires_at > ?",
+                            (id_hash, t)).fetchone()
+            if not row or row["token_fp"] != token_fp:
+                return False
+            if t - row["last_seen"] > 300:   # don't write on every request
+                c.execute("UPDATE sessions SET last_seen=? WHERE id_hash=?", (t, id_hash))
+        return True
+
+    def sessions(self, token_fp: str) -> list:
+        with self.tx() as c:
+            return c.execute("SELECT id_hash, label, created_at, last_seen FROM sessions "
+                             "WHERE token_fp=? AND expires_at > ? ORDER BY last_seen DESC",
+                             (token_fp, now())).fetchall()
+
+    def end_session(self, id_hash: str) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM sessions WHERE id_hash=?", (id_hash,))
+
+    def end_all_sessions(self) -> int:
+        with self.tx() as c:
+            return c.execute("DELETE FROM sessions").rowcount
 
     def clear_advice(self, domain: str) -> None:
         with self.tx() as c:

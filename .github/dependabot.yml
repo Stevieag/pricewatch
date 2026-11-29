@@ -1,5 +1,6 @@
-# Dependabot keeps the third-party GitHub Actions used by CI up to date, as pull requests
-# that must pass CI before they can be merged. (PriceWatch itself has no Python dependencies.)
+# Dependabot keeps the third-party GitHub Actions used by CI, and the SearXNG / Ollama container
+# images, up to date, as pull requests that must pass CI before they can be merged.
+# (PriceWatch itself has no Python dependencies.)
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -8,4 +9,11 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "ci"
+    labels: ["dependencies"]
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
     labels: ["dependencies"]

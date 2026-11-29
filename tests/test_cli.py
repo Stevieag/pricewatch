@@ -79,12 +79,23 @@ class CLITests(unittest.TestCase):
     def test_doctor_all_good(self):
         from unittest import mock
         # don't depend on Chrome/Firefox being installed on the machine running the tests
-        with mock.patch("pricewatch.fetcher.find_browser", return_value="/usr/bin/fake-browser"):
+        with mock.patch("pricewatch.fetcher.find_browser", return_value="/usr/bin/fake-browser"), \
+                mock.patch.object(cli, "reachable", return_value=False):
             code, out = self.run_cli(cli.doctor)
         self.assertNotIn("FAIL", out, out)
         self.assertIn("Model gemma4:e2b downloaded", out)
         self.assertIn("SearXNG search works", out)
         self.assertEqual(code, 0)
+
+    def test_doctor_warns_when_ollama_answers_on_the_network(self):
+        from unittest import mock
+        with mock.patch("pricewatch.fetcher.find_browser", return_value="/usr/bin/fake-browser"), \
+                mock.patch.object(cli, "lan_address", return_value="192.168.1.20"), \
+                mock.patch.object(cli, "reachable", side_effect=lambda h, p: p == 11434):
+            code, out = self.run_cli(cli.doctor)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  Ollama hidden from other devices  - answers on 192.168.1.20:11434", out)
+        self.assertIn("PASS  SearXNG hidden from other devices", out)
 
     def test_doctor_reports_missing_browser_with_fix(self):
         from unittest import mock

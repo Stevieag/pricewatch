@@ -66,11 +66,20 @@ to reach it. So PriceWatch has:
 - **Strict CSP** (`script-src 'self'`, no inline JS), `X-Frame-Options: DENY`, `nosniff`,
   `no-referrer`.
 - Binds to `127.0.0.1` by default. It **refuses to start** without a `PW_ACCESS_TOKEN`
-  (≥ 24 chars, constant-time comparison, `HttpOnly` `SameSite=Strict` cookie) when bound to
+  (≥ 24 chars, constant-time comparison) when bound to
   any other interface, **or** when `PW_ALLOWED_HOSTS` lists another device's name (as with
   `tailscale serve` or a reverse proxy). As a second line of defence, requests whose `Host`
   isn't this computer are refused while no token is set. `python3 -m pricewatch set-token`
   writes a token atomically into the env file and verifies it before showing it.
+- **Sessions:** each sign-in gets its own random id in an `HttpOnly`, `SameSite=Strict`
+  cookie (plus `Secure` when the request arrived over HTTPS, e.g. via `tailscale serve`).
+  Only a hash of the id is stored, with a 30-day expiry and the device's plain label
+  ("iPhone · Safari"). Share setup lists signed-in devices with **Sign out** and **Sign out all
+  devices**; every page has **Log out**. Changing the token (`set-token`) signs every device out.
+- **Wrong-token limit:** 5 wrong tries per client in 5 minutes, then sign-in waits (the page
+  says how long), on top of a 1 s delay per wrong try.
+- Requests with a negative, non-numeric or oversized `Content-Length` are rejected.
+- `/.well-known/security.txt` says how to report a vulnerability.
 - Request logs drop query strings.
 - JSON API writes (`/api/share`) need `Authorization: Bearer <token>`.
 
@@ -86,6 +95,12 @@ Every product-page fetch goes through `fetcher.safe_get`:
 - no embedded credentials
 - refuses hosts that resolve to private, loopback, link-local or reserved addresses,
   with each redirect hop re-checked (SSRF guard)
+- looks each host up **once** and connects to exactly the address it checked
+  (`pricewatch/guard.py`), trying each in turn for IPv4 fallback. A shop's DNS therefore
+  can't answer "public" to the check and "127.0.0.1" to the connection (DNS rebinding)
+- ignores `HTTP(S)_PROXY` environment variables. `PW_UPSTREAM_PROXY` opts in to a proxy;
+  that proxy then does the DNS lookup, so the private-address check relies on it, as
+  `doctor` points out
 - 5 MB / 20 s caps
 - no cookies
 
@@ -94,6 +109,17 @@ Chrome, Edge, Brave or Chromium first, otherwise Firefox. It runs headless with 
 profile that is deleted afterwards, so your real browser's cookies, logins and history are
 never touched. Extensions are disabled, the run has a timeout, and the URL is SSRF-checked
 before launch, and for Firefox the final URL after redirects is checked too.
+
+The browser runs the shop's own JavaScript, so checking only the first URL isn't enough:
+a page could otherwise make the browser call this computer's services (Ollama has no
+login, SearXNG, PriceWatch itself) or the router. So each browser fetch runs inside a
+**guard proxy**, a tiny HTTP proxy on a random `127.0.0.1` port that only lives for that
+fetch. The browser is forced through it for every request: images, scripts, its own
+`fetch`/XHR, WebSockets and local addresses too (Chrome `--proxy-bypass-list=<-loopback>`,
+Firefox `network.proxy.allow_hijacking_localhost`). Every target goes through the same
+once-only check, and refused targets get `403`. WebRTC's direct UDP and DNS prefetching are
+off. A test in CI loads a page whose script calls a local fake "Ollama" and fails if the
+call ever arrives.
 
 Firefox is driven over Marionette, its built-in automation protocol. While a fetch runs
 (about 10 s), that throw-away Firefox listens on a random port on `127.0.0.1` only. It is
@@ -105,6 +131,19 @@ visit is the meaningful comparison anyway.
 
 Tracking parameters (`utm_*`, `fbclid`, …) and anything that looks like a session or
 token are stripped from stored URLs.
+
+## 6a. Security events
+
+Sign-in successes and failures, lockouts, blocked private/local addresses and token changes
+are logged as one-line `event=...` entries on the `pricewatch.security` logger, with no
+secrets, tokens or full URLs.
+
+`python3 -m pricewatch doctor` also checks whether Ollama or SearXNG answer on this
+computer's network address, which would make them reachable from other devices, and says
+how to fix it.
+
+The SearXNG and Ollama container images are pinned to a version and digest, so they can't
+change silently; Dependabot proposes updates as pull requests that must pass CI.
 
 ## 7. Background running and start at login
 

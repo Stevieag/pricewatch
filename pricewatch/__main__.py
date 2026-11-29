@@ -62,6 +62,8 @@ def main(argv=None) -> int:
         return 0
 
     s = load_settings()
+    from .fetcher import configure as configure_fetching
+    configure_fetching(s)
     if args.cmd == "config":
         print(json.dumps(s.public_summary(), indent=2))
         return 0
@@ -193,11 +195,41 @@ def set_token() -> int:
     if parse_env_file(path).get("PW_ACCESS_TOKEN") != token:
         print(f"Couldn't save the token in {path}. Nothing was changed for sign-in.", file=sys.stderr)
         return 1
-    print(f"{'Replaced' if replaced else 'Saved'} the access token in {path} (readable only by you).\n")
+    ended = 0
+    try:   # the old token's sessions already stop working; remove them too
+        from .db import DB
+        ended = DB(load_settings().db_path).end_all_sessions()
+    except Exception:  # noqa: BLE001 - no database yet is fine
+        pass
+    import logging
+    logging.getLogger("pricewatch.security").warning("event=token_changed sessions_ended=%s", ended)
+    print(f"{'Replaced' if replaced else 'Saved'} the access token in {path} (readable only by you).")
+    print("Every signed-in device has been signed out.\n")
     print(f"  {token}\n")
     print("Keep it in your password manager; you'll use it to sign in from other devices.")
     print("Restart PriceWatch to use it:  python3 -m pricewatch stop && python3 -m pricewatch start")
     return 0
+
+
+def lan_address() -> str | None:
+    """This computer's address on the local network (no packet is sent)."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+        try:
+            u.connect(("192.0.2.1", 9))   # documentation address: only picks the route
+            ip = u.getsockname()[0]
+        except OSError:
+            return None
+    return None if ip.startswith("127.") else ip
+
+
+def reachable(host: str, port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
 
 
 def doctor(s) -> int:
@@ -256,6 +288,16 @@ def doctor(s) -> int:
 
     b = find_browser(s.browser_path)
     step("Browser for blocked shops", bool(b), b or "none", "install Firefox or Chrome")
+
+    lan = lan_address()
+    for name, port, fix in (("Ollama", 11434, "quit Ollama, unset OLLAMA_HOST (or set it to 127.0.0.1), restart it"),
+                            ("SearXNG", 8888, "in docker-compose.yml publish it as 127.0.0.1:8888:8080")):
+        exposed = bool(lan) and reachable(lan, port)
+        step(f"{name} hidden from other devices", not exposed,
+             f"answers on {lan}:{port}" if exposed else "", fix)
+    if s.upstream_proxy:
+        print("  NOTE  PW_UPSTREAM_PROXY is set: that proxy looks up shop addresses, so blocking of "
+              "private/local addresses now relies on it.")
     ok = all(results)
     print(f"\n{'All good - try: python3 -m pricewatch find-better' if ok else 'Fix the FAIL lines above, then run doctor again.'}")
     return 0 if ok else 1

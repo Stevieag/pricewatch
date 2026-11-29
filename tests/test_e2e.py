@@ -82,7 +82,7 @@ class E2E(unittest.TestCase):
         cls.httpd = serve(cls.s, cls.db, cls.agent, cls.fair)
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
-        cls.cookie = f"pw_auth={cls.httpd.app.session_value()}"
+        cls.cookie = f"pw_auth={cls.httpd.app.new_session('test')}"
 
     @classmethod
     def tearDownClass(cls):

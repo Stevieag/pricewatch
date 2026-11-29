@@ -40,6 +40,11 @@ in to **your** Tailscale account can reach it, and the connection uses HTTPS.
 4. **On your phone,** open `https://<your computer's Tailscale name>` and sign in with the
    token. *Add to Home Screen* gives you an app-like icon.
 
+   Each device stays signed in for 30 days. **Share setup → Signed-in devices** lists them
+   (e.g. "iPhone · Safari") with **Sign out** for each, or **Sign out all devices**. Lost a
+   phone? Sign it out there, or run `python3 -m pricewatch set-token` to change the token,
+   which signs every device out.
+
 The computer has to be awake with PriceWatch running; `python3 -m pricewatch autostart on`
 (macOS) takes care of the running part.
 

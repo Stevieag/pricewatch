@@ -20,6 +20,17 @@ exposing credentials.
    log message, exception, HTML page, LLM prompt, or the database.
 6. Before proposing a commit, run `python scripts/check_secrets.py`. It must pass.
 
+## Merging — owner only
+
+Only the repository owner merges. AI agents often work with the owner's own GitHub
+credentials, so GitHub can't tell them apart from the owner; this rule is what stops them.
+
+1. **Never merge** a pull request, never enable auto-merge, and never push to `main`.
+2. **Never approve** a pull request or dismiss a review.
+3. **Never change** rulesets, branch protection, collaborators, Actions or repository
+   settings, or delete branches or tags you didn't create in this task.
+4. Open the pull request, report its checks, and stop. Tell the owner it is ready to merge.
+
 ## The app's own AI agent (v2)
 
 What the LLM may receive is defined in `pricewatch/agent.py` (module docstring). Do not

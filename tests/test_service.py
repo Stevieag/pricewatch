@@ -42,6 +42,20 @@ class StartStop(unittest.TestCase):
             code = fn(*a, **k)
         return code, out.getvalue()
 
+    def test_checking_a_process_never_stops_it(self):
+        """On Windows os.kill(pid, 0) would END the process; _alive must only look."""
+        import subprocess
+        import sys
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.assertTrue(service._alive(proc.pid))
+            self.assertTrue(service._alive(proc.pid))
+            self.assertIsNone(proc.poll())                 # still running after two checks
+        finally:
+            proc.kill()
+            proc.wait()
+        self.assertFalse(service._alive(proc.pid))
+
     def test_start_status_stop(self):
         code, out = self.run_quiet(service.start, self.s, open_browser=False)
         logs = "".join(p.read_text()[-3000:] for p in (service.console_file(self.s), service.log_file(self.s))
@@ -50,7 +64,8 @@ class StartStop(unittest.TestCase):
         self.assertIn("PriceWatch started", out)
         pid = service.server_pid(self.s)
         self.assertTrue(pid)
-        self.assertEqual(oct(os.stat(service.log_file(self.s)).st_mode & 0o777), "0o600")
+        if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+            self.assertEqual(oct(os.stat(service.log_file(self.s)).st_mode & 0o777), "0o600")
 
         code, out = self.run_quiet(service.start, self.s, open_browser=False)   # idempotent
         self.assertIn("already running", out)

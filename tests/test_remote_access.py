@@ -76,7 +76,8 @@ class SetToken(unittest.TestCase):
             self.assertEqual(len(vals["PW_ACCESS_TOKEN"]), 43)
             self.assertIn(vals["PW_ACCESS_TOKEN"], out)                      # shown only after saving
             self.assertEqual((vals["PW_HOST"], vals["PW_PORT"]), ("127.0.0.1", "8765"))  # rest kept
-            self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
+            if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+                self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
             self.assertIn("Replaced", out)
 
     def test_adds_line_when_missing_and_creates_file(self):

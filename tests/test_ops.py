@@ -61,7 +61,8 @@ class SchemaAndBackups(Tmp):
         self.assertIn("etag", {r[1] for r in db.q("PRAGMA table_info(items)")})
         backups = list(backup_dir(self.s.db_path).glob("*-before-upgrade-*.db"))
         self.assertEqual(len(backups), 1)
-        self.assertEqual(oct(os.stat(backups[0]).st_mode & 0o777), "0o600")
+        if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+            self.assertEqual(oct(os.stat(backups[0]).st_mode & 0o777), "0o600")
         old = sqlite3.connect(str(backups[0]))   # the backup is the database as it was
         self.assertNotIn("etag", {r[1] for r in old.execute("PRAGMA table_info(items)")})
         old.close()
@@ -90,7 +91,8 @@ class BackupRestore(Tmp):
         dest = Path(self.tmp.name) / "copy.db"
         code, out = self.quiet(cli.backup, self.s, str(dest))
         self.assertEqual(code, 0, out)
-        self.assertEqual(oct(os.stat(dest).st_mode & 0o777), "0o600")
+        if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+            self.assertEqual(oct(os.stat(dest).st_mode & 0o777), "0o600")
         with db.tx() as c:
             c.execute("DELETE FROM items")
         with mock.patch("pricewatch.service.stop_server") as stop:
@@ -135,7 +137,8 @@ class Logs(Tmp):
             text = path.read_text()
             self.assertIn("PriceWatch running at", text)
             self.assertIn("event=check item=1 shop=shop-a.example", text)
-            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+            if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+                self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         finally:
             for x in list(root.handlers):
                 root.removeHandler(x)

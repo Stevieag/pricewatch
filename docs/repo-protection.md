@@ -18,6 +18,20 @@ To import: **New ruleset → Import a ruleset**, choose the file, check it, then
 > checks to match. A required check that never reports would block all merges. Editing
 > rulesets is always possible for the repo admin, so this can't lock you out permanently.
 
+## 1a. Who can merge
+
+On a personal repository only the owner and invited collaborators can merge. Keep
+**Settings → Collaborators** empty (or limited to people you trust with merging), and make
+sure no GitHub App you've installed has write access you don't need.
+
+AI agents (Claude Code and others) usually act with *your* GitHub credentials, so GitHub
+sees them as you and no ruleset can tell you apart. `AGENTS.md` therefore forbids agents to
+merge, approve, enable auto-merge, or change rulesets or settings; they open the pull
+request and stop. If you ever want this enforced by GitHub as well, give agents their own
+GitHub account (or App) with **write** access only, never admin, and add a ruleset rule
+requiring one approving review from you; then their pull requests can't merge without your
+approval.
+
 ## 2. General settings (Settings → General)
 
 - Pull requests: allow **squash merging** only. Turn on **Automatically delete head branches**.

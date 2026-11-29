@@ -9,6 +9,7 @@ import json
 import logging
 import secrets
 import sys
+from pathlib import Path
 
 from .agent import PriceAgent
 from .config import load_settings, validate_settings
@@ -35,7 +36,13 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="show what's running")
     au = sub.add_parser("autostart", help="start everything automatically when you log in (macOS)")
     au.add_argument("action", choices=["on", "off", "status"])
-    sub.add_parser("serve", help="run the web UI + scheduler in this window (Ctrl+C to stop)")
+    sv = sub.add_parser("serve", help="run the web UI + scheduler in this window (Ctrl+C to stop)")
+    sv.add_argument("--log-file", help="write the log here, one file per day, kept 14 days")
+    bk = sub.add_parser("backup", help="save a copy of your database (safe while running)")
+    bk.add_argument("path", nargs="?", help="where to save it (default: the backups folder)")
+    rt = sub.add_parser("restore", help="replace your database with a backup (asks first)")
+    rt.add_argument("file", help="the backup file to restore")
+    rt.add_argument("--yes", action="store_true", help="don't ask (for scripts)")
     sub.add_parser("gen-token", help="print a random access token for PW_ACCESS_TOKEN")
     sub.add_parser("set-token", help="create a new access token and save it in your env file")
     sub.add_parser("config", help="show effective config (secrets are never printed)")
@@ -53,7 +60,9 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+                        format=LOG_FORMAT)
+    if args.cmd == "serve" and args.log_file:
+        setup_file_logging(Path(args.log_file))
 
     if args.cmd == "set-token":
         return set_token()
@@ -64,6 +73,10 @@ def main(argv=None) -> int:
     s = load_settings()
     from .fetcher import configure as configure_fetching
     configure_fetching(s)
+    if args.cmd == "backup":
+        return backup(s, args.path)
+    if args.cmd == "restore":
+        return restore(s, args.file, args.yes)
     if args.cmd == "config":
         print(json.dumps(s.public_summary(), indent=2))
         return 0
@@ -164,6 +177,107 @@ def main(argv=None) -> int:
     return 0
 
 
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_DAYS = 14
+
+
+class _ToLog:
+    """Sends print() output and crash tracebacks into the log, one line per entry."""
+
+    def __init__(self, logger: logging.Logger, level: int):
+        self.logger, self.level, self.buf = logger, level, ""
+
+    def write(self, text: str) -> int:
+        self.buf += text
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            if line.strip():
+                self.logger.log(self.level, line.rstrip())
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def setup_file_logging(path: Path) -> None:
+    """One log file per day (pricewatch.log, then pricewatch.log.YYYY-MM-DD), kept 14 days,
+    readable only by you. print() output and tracebacks go there too."""
+    import logging.handlers
+    import os
+
+    class PrivateHandler(logging.handlers.TimedRotatingFileHandler):
+        def _open(self):
+            stream = super()._open()
+            try:
+                os.chmod(self.baseFilename, 0o600)
+            except OSError:
+                pass
+            return stream
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = PrivateHandler(str(path), when="midnight", backupCount=LOG_DAYS, encoding="utf-8")
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    root = logging.getLogger()
+    for h in list(root.handlers):
+        root.removeHandler(h)
+    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+    sys.stdout = _ToLog(logging.getLogger("pricewatch.out"), logging.INFO)
+    sys.stderr = _ToLog(logging.getLogger("pricewatch.err"), logging.ERROR)
+
+
+def backup(s, path: str | None) -> int:
+    from .db import DB, backup_path
+    if not s.db_path.exists():
+        print(f"No database yet at {s.db_path}.")
+        return 1
+    dest = Path(path).expanduser() if path else backup_path(s.db_path, "manual")
+    if dest.exists():
+        print(f"{dest} already exists; choose another name.")
+        return 1
+    DB(s.db_path).backup_to(dest)
+    print(f"Saved a copy of your database to {dest} (readable only by you).")
+    return 0
+
+
+def restore(s, file: str, yes: bool = False) -> int:
+    """Check the backup, stop PriceWatch, keep a copy of the current database, then restore."""
+    import sqlite3
+
+    from . import service
+    from .db import DB, backup_path
+    src = Path(file).expanduser()
+    try:
+        con = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+        ok = con.execute("PRAGMA integrity_check").fetchone()[0] == "ok" and con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
+        con.close()
+    except sqlite3.Error:
+        ok = False
+    if not src.is_file() or not ok:
+        print(f"{src} isn't a PriceWatch backup (or it's damaged). Nothing was changed.")
+        return 1
+    if not yes:
+        answer = input(f"Replace your database with {src.name}? PriceWatch will stop. Type yes: ")
+        if answer.strip().lower() != "yes":
+            print("Nothing was changed.")
+            return 1
+    service.stop_server(s)
+    if s.db_path.exists():
+        kept = DB(s.db_path).backup_to(backup_path(s.db_path, "before-restore"))
+        print(f"Kept a copy of the current database: {kept}")
+    src_con, dst_con = sqlite3.connect(str(src)), sqlite3.connect(str(s.db_path))
+    try:
+        src_con.backup(dst_con)
+    finally:
+        src_con.close()
+        dst_con.close()
+    DB(s.db_path)   # upgrades an older backup to this version
+    print("Restored. Start PriceWatch again with: python3 -m pricewatch start")
+    return 0
+
+
 def set_token() -> int:
     """Generate an access token, write it into the env file (creating the file if needed),
     verify it was saved, and only then show it. Works the same on macOS and Linux."""
@@ -248,7 +362,12 @@ def doctor(s) -> int:
         if not ok and fix:
             print(f"        fix: {fix}")
 
-    print("PriceWatch doctor\n")
+    import platform
+
+    from . import __version__
+    from .db import SCHEMA_VERSION
+    print(f"PriceWatch doctor  (version {__version__}, database schema {SCHEMA_VERSION}, "
+          f"Python {platform.python_version()})\n")
     step("Config file found", s.env_file is not None, str(s.env_file or ""),
          "cp .env.example ~/.config/pricewatch/pricewatch.env && chmod 600 ~/.config/pricewatch/pricewatch.env")
     step("Search switched on", s.search_provider == "searxng", f"PW_SEARCH_PROVIDER={s.search_provider}",

@@ -65,7 +65,13 @@ def pid_file(s: Settings) -> Path:
 
 
 def log_file(s: Settings) -> Path:
+    """The server's log: one file per day, kept 14 days (see `serve --log-file`)."""
     return s.data_dir / "pricewatch.log"
+
+
+def console_file(s: Settings) -> Path:
+    """Anything printed before logging starts (e.g. a crash on start-up)."""
+    return s.data_dir / "pricewatch-console.log"
 
 
 def _alive(pid: int) -> bool:
@@ -101,13 +107,13 @@ def start_server(s: Settings) -> bool:
         _say(True, "PriceWatch already running", f"{server_url(s)} (started in another window)")
         return True
     s.data_dir.mkdir(parents=True, exist_ok=True)
-    log = log_file(s)
-    if log.exists() and log.stat().st_size > LOG_MAX_BYTES:
-        log.replace(log.with_suffix(".log.1"))
-    with open(log, "a", encoding="utf-8") as out:
-        os.chmod(log, 0o600)
-        proc = subprocess.Popen([sys.executable, "-m", "pricewatch", "serve"], cwd=str(ROOT),
-                                stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+    log, console = log_file(s), console_file(s)
+    if console.exists() and console.stat().st_size > LOG_MAX_BYTES:
+        console.replace(console.with_suffix(".log.1"))
+    with open(console, "a", encoding="utf-8") as out:
+        os.chmod(console, 0o600)
+        proc = subprocess.Popen([sys.executable, "-m", "pricewatch", "serve", "--log-file", str(log)],
+                                cwd=str(ROOT), stdout=out, stderr=out, stdin=subprocess.DEVNULL,
                                 start_new_session=True)
     pid_file(s).write_text(str(proc.pid))
     if _wait(lambda: _http_ok(server_url(s) + "/healthz") or proc.poll() is not None, 20, 0.3) \
@@ -115,7 +121,7 @@ def start_server(s: Settings) -> bool:
         _say(True, "PriceWatch started", f"{server_url(s)} (log: {log})")
         return True
     pid_file(s).unlink(missing_ok=True)
-    _say(False, "PriceWatch didn't start", f"see the end of {log}")
+    _say(False, "PriceWatch didn't start", f"see the end of {console} and {log}")
     return False
 
 

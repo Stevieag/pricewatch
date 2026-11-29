@@ -13,7 +13,7 @@ from .config import Settings
 from .db import DB, now
 from .extract import Extracted, extract
 from .fetcher import (FetchError, browser_get, find_browser, needs_browser, remember_needs_browser,
-                      safe_get)
+                      safe_get, shop_key)
 import json
 import re
 from urllib.parse import parse_qs, urlsplit, urlunsplit
@@ -69,7 +69,7 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
         raise FetchError(f"{first_error} Install Google Chrome, Edge, Brave or Firefox so "
                          "PriceWatch can fetch it with a real browser." if first_error else
                          "PW_BROWSER_FETCH=always but no Chrome/Edge/Brave/Chromium/Firefox was found.")
-    log.info("using headless browser for %s", url.split("?")[0])
+    log.info("event=browser_fetch shop=%s", shop_key(url))
     try:
         res = browser_get(url, browser=browser, user_agent=settings.user_agent,
                           allow_private=settings.allow_private_hosts)
@@ -556,18 +556,27 @@ def check_item(settings: Settings, db: DB, item) -> None:
     if _is_manual(item):   # you type this price in; the shop blocks automatic checks
         return
     hint = item_option_hint(db, item)
+    started = time.monotonic()
+    shop = shop_key(item["url"])
+
+    def event(result: str, extra: str = "") -> None:
+        # one line, no product names or links: safe to paste into a bug report
+        log.info("event=check item=%s shop=%s result=%s ms=%d%s", item["id"], shop, result,
+                 (time.monotonic() - started) * 1000, extra)
+
     try:
         ex, _ = fetch_price(settings, item["url"], hint, _validators_for(item, hint))
     except NotModified as nm:     # shop says nothing changed: same price, much less traffic
         db.record_unchanged(item["id"], nm.validators)
-        log.info("check %s: unchanged", item["id"])
+        event("unchanged")
         return
     except FetchError as e:
         db.record_check(item["id"], error=str(e))
-        log.info("check %s failed: %s", item["id"], e)
+        event("error")
         return
     if ex.price is None:
         db.record_check(item["id"], error="No price found on the page (it may need JavaScript).")
+        event("no_price")
         return
     if _hold_doubtful(db, item, ex):
         return
@@ -577,7 +586,7 @@ def check_item(settings: Settings, db: DB, item) -> None:
     db.record_check(item["id"], price=ex.price, currency=ex.currency, title=ex.title,
                     method=ex.method, in_stock=ex.in_stock)
     db.set_validators(item["id"], getattr(ex, "validators", None) if _cacheable(ex.method, hint) else None)
-    log.info("check %s: %s %s", item["id"], ex.price, ex.currency or "")
+    event("ok", f" method={ex.method}")
     _review_alternative(db, item, ex)
 
 

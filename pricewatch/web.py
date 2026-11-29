@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from . import __version__, chart, fair
+from . import __version__, chart, diagnostics, fair
 from .agent import PriceAgent
 from .extract import RELIABLE_METHODS
 from .config import Settings
@@ -96,6 +96,7 @@ class App:
         self._csrf_key = secrets.token_bytes(32)  # per-process; never stored
         self.allowed_hosts = {"127.0.0.1", "localhost", "[::1]", settings.host, *settings.allowed_hosts}
         self._fails: dict[str, list[float]] = {}   # client address -> recent wrong-token times
+        diagnostics.install()
         self._fails_lock = threading.Lock()
 
     # ------------------------------------------------------------ security helpers
@@ -194,7 +195,8 @@ def layout(app: App, title: str, body: str, flash: str = "", auto_refresh: int =
 <main>{fl}{body}</main>
 <footer>PriceWatch v{__version__} · runs locally · free software under the
 <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="noopener noreferrer">AGPL-3.0</a> ·
-<a href="{e(app.s.source_url)}" rel="noopener noreferrer">Source code</a></footer>
+<a href="{e(app.s.source_url)}" rel="noopener noreferrer">Source code</a> ·
+<a href="/diagnostics">Diagnostics</a></footer>
 </body></html>"""
 
 
@@ -723,6 +725,40 @@ API status: <b>{'enabled' if app.s.access_token else 'disabled (no PW_ACCESS_TOK
     return layout(app, "Share setup", body + sessions_card(app, current), flash)
 
 
+def page_diagnostics(app: App) -> str:
+    d = diagnostics.collect(app.db)
+
+    def dl(pairs):
+        return "<dl class=\"facts\">" + "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in pairs) + "</dl>"
+
+    shops = "".join(f"<li><b>{e(shop)}</b>: {info['errors']} with errors. {e(info['latest'])}</li>"
+                    for shop, info in d["shop_errors"]) or "<li>None</li>"
+    waiting = "".join(f"<li><b>{e(shop)}</b>: about {mins} min</li>" for shop, mins in d["waiting"]) or "<li>None</li>"
+    fetches = "".join(f"<li>{e(day)}: {c.get('fetches', 0)} fetches, {c.get('browser_launches', 0)} browser, "
+                      f"{c.get('not_modified', 0)} unchanged</li>" for day, c in reversed(d["fetch_days"])) \
+        or "<li>None since start</li>"
+    sec = "".join(f"<li>{e(k.replace('_', ' '))}: {v}</li>" for k, v in sorted(d["security"].items())) \
+        or "<li>None since start</li>"
+    body = f"""<section class="card"><h1>Diagnostics</h1>
+<p class="muted">How PriceWatch itself is doing. No product names, links, prices or settings appear here,
+so you can paste the summary at the bottom into a bug report.</p>
+{dl([("Version", f"{d['version']} (database schema {d['schema']})"), ("Python", d["python"]),
+     ("System", d["system"]), ("Running for", f"{d['uptime_h']} hours")])}</section>
+<section class="card"><h2>Your list</h2>
+{dl([("Products", d["products"]), ("Other shops", d["other_shops"]), ("Typed in by you", d["typed_in"]),
+     ("Prices held for checking", d["held"]), ("With errors", d["with_errors"]),
+     ("Signed-in devices", d["sessions"]), ("Backups", d["backups"] if not d["last_backup"] else
+                                           f"{d['backups']}, newest {d['last_backup']}")])}</section>
+<section class="card"><h2>Shops with errors</h2><ul class="plain">{shops}</ul>
+<h2>Shops asked to slow down</h2><ul class="plain">{waiting}</ul>
+<p class="muted">{d["browser_shops"]} shop(s) only answer a real browser this week.</p></section>
+<section class="card"><h2>Fetches (last 7 days)</h2><ul class="plain">{fetches}</ul>
+<h2>Security events (since start)</h2><ul class="plain">{sec}</ul></section>
+<section class="card"><h2>For a bug report</h2>
+<pre class="copy">{e(diagnostics.as_text(d))}</pre></section>"""
+    return layout(app, "Diagnostics", body)
+
+
 def page_login(app: App, flash="") -> str:
     body = f"""<section class="card"><h1>Sign in</h1><form method="post" action="/login" class="stack">
 {csrf_field(app)}<label>Access token <input type="password" name="token" autocomplete="current-password" required></label>
@@ -840,6 +876,8 @@ def make_handler(app: App):
                     return self.html(page_index(app, qs.get("msg", "")))
                 if path == "/healthz":
                     return self.json({"ok": True})
+                if path == "/diagnostics":
+                    return self.html(page_diagnostics(app))
                 if path == "/.well-known/security.txt":
                     b = SECURITY_TXT.format(source=app.s.source_url).encode()
                     self._headers(200, "text/plain; charset=utf-8", length=len(b))

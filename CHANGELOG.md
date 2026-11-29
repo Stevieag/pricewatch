@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Running PriceWatch
+- **Backups:** the database is copied to `backups/` before any upgrade (last 5 kept), and
+  `python3 -m pricewatch backup [path]` / `restore <file>` save and restore it. `restore`
+  checks the file, asks first, stops PriceWatch and keeps a copy of the current database.
+- The database now records its schema version instead of guessing from its columns; older
+  databases are recognised and upgraded as before.
+- **Logs:** one file per day, kept 14 days, private. Each check is one line with the shop's
+  domain, the result and how long it took, never the product's name or link. Start-up output
+  goes to `pricewatch-console.log`.
+- **Diagnostics page** (footer link): versions, counts, shops with errors or waiting, fetches per
+  day, security events and backups, with a summary safe to paste into a bug report. Reads well on
+  a phone.
+- `doctor` shows the version, database schema and Python version; the package version has one
+  source (`pricewatch/__init__.py`).
+
 ### Polite to shops
 - One request at a time per shop, at least `PW_SHOP_MIN_GAP_SECONDS` (default 5) apart, for
   checks, the AI search and Fair Price alike. `check-all` shows "waiting … for <shop>".

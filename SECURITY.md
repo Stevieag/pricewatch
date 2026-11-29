@@ -145,6 +145,16 @@ how to fix it.
 The SearXNG and Ollama container images are pinned to a version and digest, so they can't
 change silently; Dependabot proposes updates as pull requests that must pass CI.
 
+## 6b. Logs, backups and Diagnostics
+
+- Logs are one file per day, kept 14 days, readable only by you. Check lines name the shop's
+  domain and the product's number, never its name, link or query string.
+- Database backups (automatic before an upgrade, and `backup`) use SQLite's backup API, live
+  in `backups/` inside the private data folder and are readable only by you. `restore` checks
+  the file is an intact PriceWatch database, asks first, and keeps a copy of the current one.
+- The Diagnostics page needs sign-in like every other page and shows no product names, links,
+  prices, tokens or settings values; links inside error messages are replaced with `[link]`.
+
 ## 7. Background running and start at login
 
 `pricewatch start` runs the server as your user, in the background, still bound to

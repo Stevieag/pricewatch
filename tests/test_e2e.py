@@ -168,6 +168,15 @@ class E2E(unittest.TestCase):
         self.assertEqual(len(alts), 1)
         self.assertEqual(alts[0]["current_price"], "44.00")
         self.assertEqual(alts[0]["source"], "agent")
+        self.assertEqual(alts[0]["review"], "suggested")
+        _, html, _ = self.req("/")
+        self.assertNotIn("cheaper (", html)            # suggested: doesn't count yet
+        self.assertIn("1 to review", html)
+        _, page, _ = self.req("/review")
+        self.assertIn("Review suggested shops", page)
+        self.assertIn("£44.00", page)
+        self.req(f"/items/{alts[0]['id']}/feedback", {"csrf": self.csrf(), "kind": "correct", "back": "/review"})
+        self.assertEqual(self.db.get_item(alts[0]["id"])["review"], "confirmed")
         _, html, _ = self.req("/")
         self.assertIn("cheaper", html)
         # best-elsewhere price links straight to the cheaper shop, in a new tab

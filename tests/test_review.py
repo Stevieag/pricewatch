@@ -137,7 +137,7 @@ class AgentOnRealProblems(unittest.TestCase):
         out = PriceAgent(self.s, self.db).run(iid)
         self.assertIn("facebook.com: skipped - not a shop", out)
         self.assertIn("a search/category page", out)
-        self.assertIn("ADDED at 49.99 (cheaper!) (same model BEMWH551GB)", out)  # AI said no; model no. says yes
+        self.assertIn("SUGGESTED at 49.99 (cheaper) (same model BEMWH551GB)", out)  # AI said no; model no. says yes
 
     def test_recheck_flags_o2_style_price(self):
         iid = self.db.add_item(url=f"http://127.0.0.1:{self.p}/orig?x=2", title="GTA VI", price="69.99",

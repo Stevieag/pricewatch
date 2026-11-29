@@ -125,6 +125,7 @@ MIGRATIONS = [
 log = logging.getLogger("pricewatch.db")
 
 COUNTS_AS_PRICE = ("ok", "confirmed")  # review states whose price is trusted
+TO_REVIEW = ("suggested", "suspect")    # found by the AI or doubtful: waiting for you
 
 
 SCHEMA_VERSION = 2   # 1: version numbers start; 2: sessions table + etag/last_modified columns
@@ -346,7 +347,7 @@ class DB:
                    AND IFNULL(a.currency,'')=IFNULL(i.currency,'')
                  ORDER BY CAST(a.current_price AS REAL) LIMIT 1) AS best_alt_url,
               (SELECT COUNT(*) FROM items a WHERE a.parent_id=i.id AND a.active=1
-                 AND a.review IN ('suspect','wrong')) AS review_count,
+                 AND a.review IN ('suggested','suspect','wrong')) AS review_count,
               (SELECT COUNT(*) FROM items a WHERE a.parent_id=i.id) AS alt_count,
               (SELECT p.price FROM prices p WHERE p.item_id=i.id ORDER BY checked_at ASC LIMIT 1) AS first_price
             FROM items i WHERE i.parent_id IS NULL ORDER BY i.created_at DESC""")
@@ -502,6 +503,19 @@ class DB:
     def end_all_sessions(self) -> int:
         with self.tx() as c:
             return c.execute("DELETE FROM sessions").rowcount
+
+    # ------------------------------------------------------------------ review queue
+    def to_review(self) -> list:
+        """Other shops waiting for your decision, with the product they were found for."""
+        return self.q("""SELECT a.*, p.title AS parent_title, p.url AS parent_url,
+                                p.current_price AS parent_price, p.currency AS parent_currency
+                         FROM items a JOIN items p ON p.id = a.parent_id
+                         WHERE a.active=1 AND a.review IN ('suggested','suspect')
+                         ORDER BY a.created_at DESC""")
+
+    def review_count(self) -> int:
+        return self.q("SELECT COUNT(*) FROM items WHERE active=1 AND parent_id IS NOT NULL "
+                      "AND review IN ('suggested','suspect')")[0][0]
 
     def clear_advice(self, domain: str) -> None:
         with self.tx() as c:

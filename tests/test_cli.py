@@ -123,8 +123,9 @@ class CLITests(unittest.TestCase):
         CALLS.clear()
         code, out = self.run_cli(cli.find_better, iid)
         self.assertEqual(code, 0, out)
-        self.assertIn("CHEAPER", out)
-        self.assertIn("£44.00", out)
+        self.assertIn("SUGGESTED at 44.00 (cheaper)", out)   # not counted until you accept it
+        self.assertIn("suggested: localhost at £44.00", out)
+        self.assertNotIn("CHEAPER", out)
         self.assertRegex(out, r"link: http://localhost:\d+/other/kettle")
         # what the model was sent: titles/prices/host+path only - no query strings, no secrets
         sent = json.dumps(CALLS)

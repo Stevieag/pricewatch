@@ -110,7 +110,7 @@ class Agent(unittest.TestCase):
         self.assertIn("not added - looks renewed, not new", out)
         self.assertIn("not added - looks like a network contract deal (100gb data)", out)
         alts = self.db.alternatives(iid)
-        self.assertEqual([(a["current_price"], a["review"]) for a in alts], [("899.00", "ok")])
+        self.assertEqual([(a["current_price"], a["review"]) for a in alts], [("899.00", "suggested")])
         skipped = {k["reason"] for k in self.db.skipped_for(iid)}   # still offered with "Add anyway"
         self.assertIn("looks renewed, not new", skipped)
 

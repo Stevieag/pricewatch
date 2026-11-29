@@ -165,7 +165,11 @@ a schedule.
 4. The LLM answers one question per candidate: *same product?* This excludes
    accessories, other sizes and refurbished units. With no LLM configured, a strict
    heuristic does the matching (model numbers must match).
-5. Matches in the same currency are added as monitored alternatives. You can remove any of them.
+5. Matches in the same currency are added as **suggested** shops. They're checked like any other
+   shop, but **don't count as cheaper and don't trigger alerts until you accept them** on the
+   **Review** page (the menu shows how many are waiting). Each one shows your product and the
+   found shop side by side, with where the price was read from, and **Accept**, **Not the same
+   product** or **Wrong price**. The same buttons appear under the shop on the product page.
 
 **Setting it up on a Mac:** install Docker Desktop and Ollama, then run
 `ollama pull gemma4:e2b` and `docker compose --profile search up -d searxng`. Set

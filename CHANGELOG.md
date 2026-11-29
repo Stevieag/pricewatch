@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Review queue
+- Shops the AI search finds are now **suggested**: they're checked, but don't count as cheaper or
+  trigger alerts until you accept them. A **Review** page (with a count in the menu) shows your
+  product and the found shop side by side, where the price was read from, and **Accept**, **Not
+  the same product** or **Wrong price**; the same one-click buttons sit under each suggested shop
+  on the product page. Shops added before this update keep their current status.
+
 ### New look and accessibility
 - Refreshed design: warm neutral background, one blue accent, logo, larger type and touch
   targets, rounded cards; system fonts only (nothing downloaded).

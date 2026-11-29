@@ -15,6 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.monitor import check_item, fetch_price, option_hint, strip_option_hint
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 MINE = "Acme Gazebo G300 (FREE Peg Kit) (3 (300-325) / Steel 28 mm)"
 HINT = "3 (300-325) / Steel 28 mm"
@@ -127,7 +131,7 @@ class YourOptionEverywhere(unittest.TestCase):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_ALLOW_PRIVATE_HOSTS": "true", "PW_BROWSER_FETCH": "never",
                                "PW_DATA_DIR": cls.tmp.name})
 

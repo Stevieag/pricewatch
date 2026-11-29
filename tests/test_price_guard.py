@@ -16,6 +16,10 @@ from pricewatch.db import DB
 from pricewatch.extract import extract
 from pricewatch.monitor import check_item
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 AMAZON_LIKE = """<title>Samsung Galaxy S26 Ultra 1TB : Amazon.co.uk</title>
 <div id="attach-accessory"><span class="a-price">£99.99</span></div>
@@ -64,7 +68,7 @@ class HoldDoubtfulPrice(unittest.TestCase):
         cls.shop = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
         threading.Thread(target=cls.shop.serve_forever, daemon=True).start()
         cls.p = cls.shop.server_address[1]
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
                                "PW_BROWSER_FETCH": "never", "PW_PORT": "0"})
         cls.db = DB(cls.s.db_path)

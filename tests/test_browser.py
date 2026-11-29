@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pricewatch.config import load_settings
 from pricewatch.fetcher import FetchError, find_browser
 from pricewatch.monitor import fetch_price
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 PAGE = """<html><head><title>Blocked Shop</title></head><body><h1>Tablet 128GB</h1>
 <div data-test="product-price"></div>
@@ -67,6 +71,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
+@unittest.skipIf(__import__("os").name == "nt", "the fake Firefox is a shell script")
 class FirefoxMarionette(unittest.TestCase):
     """Drives tests/fixtures/firefox, a fake Firefox that speaks the Marionette protocol."""
 
@@ -90,7 +95,7 @@ class FairPersonasThroughBrowser(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), BotWall)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with tmpdir() as d:
                 s = load_settings({"PW_ALLOW_PRIVATE_HOSTS": "true", "PW_DATA_DIR": d})
                 db = DB(s.db_path)
                 iid = db.add_item(url=f"http://127.0.0.1:{srv.server_address[1]}/p", title="Tablet",

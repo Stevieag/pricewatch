@@ -10,6 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pricewatch.config import load_settings
 from pricewatch.monitor import fetch_price
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 PAGE = """<html><head><title>Acme Gazebo G300</title>
 <meta property="og:title" content="Acme Gazebo G300">
@@ -108,7 +112,7 @@ class FairPriceUsesTheLinkedVariant(unittest.TestCase):
         import tempfile
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_ALLOW_PRIVATE_HOSTS": "true", "PW_BROWSER_FETCH": "never",
                                "PW_DATA_DIR": cls.tmp.name})
 

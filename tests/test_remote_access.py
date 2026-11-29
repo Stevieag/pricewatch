@@ -17,6 +17,10 @@ from pricewatch.agent import PriceAgent
 from pricewatch.config import load_settings, parse_env_file, validate_settings
 from pricewatch.db import DB
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 
 class StartupRefusal(unittest.TestCase):
@@ -37,7 +41,7 @@ class RuntimeGuard(unittest.TestCase):
     """Even if the server was started some other way, a proxied request without a token is refused."""
 
     def test_proxied_host_without_token_gets_403(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             s = load_settings({"PW_DATA_DIR": d, "PW_PORT": "0",
                                "PW_ALLOWED_HOSTS": "my-mac.example-tailnet.ts.net"})
             db = DB(s.db_path)
@@ -69,7 +73,7 @@ class SetToken(unittest.TestCase):
         return code, out.getvalue(), env_file
 
     def test_replaces_existing_empty_line(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             code, out, f = self.run_in(d, "PW_HOST=127.0.0.1\nPW_ACCESS_TOKEN=\nPW_PORT=8765\n")
             self.assertEqual(code, 0)
             vals = parse_env_file(__import__("pathlib").Path(f))
@@ -81,11 +85,11 @@ class SetToken(unittest.TestCase):
             self.assertIn("Replaced", out)
 
     def test_adds_line_when_missing_and_creates_file(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             code, out, f = self.run_in(d, "PW_HOST=127.0.0.1\n")
             self.assertEqual(code, 0)
             self.assertIn("PW_ACCESS_TOKEN", parse_env_file(__import__("pathlib").Path(f)))
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             code, out, f = self.run_in(d)                                     # no file at all
             self.assertEqual(code, 0)
             self.assertTrue(os.path.exists(f))

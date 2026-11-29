@@ -352,6 +352,11 @@ def launch_agent_plist(s: Settings) -> bytes:
 
 def autostart(s: Settings, action: str) -> int:
     path = launch_agent_path()
+    if IS_WINDOWS:
+        print("Start-at-login is set up for macOS. On Windows, add a shortcut to this command to your\n"
+              f"Startup folder (Win+R, shell:startup):\n  {sys.executable} -m pricewatch start --no-browser\n"
+              f"  (start in: {ROOT})")
+        return 1
     if not IS_MAC:
         print("Start-at-login is set up for macOS. On Linux, add this to your session's startup\n"
               f"applications or a systemd user service:\n  cd {ROOT} && {sys.executable} -m pricewatch start --no-browser")

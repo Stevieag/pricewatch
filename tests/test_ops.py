@@ -22,6 +22,10 @@ from pricewatch.agent import PriceAgent
 from pricewatch.config import load_settings
 from pricewatch.db import DB, SCHEMA_VERSION, backup_dir, prune_backups
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 OLD_SCHEMA = """
 CREATE TABLE items (id INTEGER PRIMARY KEY, parent_id INTEGER, url TEXT NOT NULL, title TEXT,
@@ -36,7 +40,7 @@ INSERT INTO items(url, title, current_price, interval_minutes, next_check_at)
 
 class Tmp(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         self.s = load_settings({"PW_DATA_DIR": self.tmp.name})
 
@@ -134,7 +138,7 @@ class Logs(Tmp):
             print("PriceWatch running at http://127.0.0.1:1")
             logging.getLogger("pricewatch.monitor").info("event=check item=1 shop=shop-a.example result=ok ms=12")
             h.flush()
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             self.assertIn("PriceWatch running at", text)
             self.assertIn("event=check item=1 shop=shop-a.example", text)
             if os.name != "nt":   # Windows keeps files private through the user profile, not modes

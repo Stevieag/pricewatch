@@ -12,6 +12,10 @@ from unittest import mock
 
 from pricewatch import service
 from pricewatch.config import load_settings
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 
 def free_port():
@@ -22,7 +26,7 @@ def free_port():
 
 class StartStop(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         env = {"PW_DATA_DIR": self.tmp.name, "PW_PORT": str(free_port()),
                "PW_SEARCH_PROVIDER": "none", "PW_LLM_PROVIDER": "none", "PW_FAIR_INTERVAL_HOURS": "0",
                "XDG_CONFIG_HOME": self.tmp.name, "PW_ENV_FILE": os.path.join(self.tmp.name, "none.env")}
@@ -58,7 +62,7 @@ class StartStop(unittest.TestCase):
 
     def test_start_status_stop(self):
         code, out = self.run_quiet(service.start, self.s, open_browser=False)
-        logs = "".join(p.read_text()[-3000:] for p in (service.console_file(self.s), service.log_file(self.s))
+        logs = "".join(p.read_text(encoding="utf-8", errors="replace")[-3000:] for p in (service.console_file(self.s), service.log_file(self.s))
                        if p.exists())
         self.assertEqual(code, 0, out + "\n--- server logs ---\n" + (logs or "(none)"))
         self.assertIn("PriceWatch started", out)
@@ -114,6 +118,7 @@ class StartStop(unittest.TestCase):
             srv.shutdown()
             self.s.search_provider = self.s.llm_provider = "none"
 
+    @unittest.skipIf(os.name == "nt", "macOS LaunchAgent")
     def test_autostart_launch_agent(self):
         import plistlib
         import sys

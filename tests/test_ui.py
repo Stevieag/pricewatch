@@ -20,8 +20,12 @@ from pricewatch.agent import PriceAgent
 from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.web import parse_prefs, serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
-CSS = (Path(__file__).resolve().parent.parent / "pricewatch" / "static" / "app.css").read_text()
+CSS = (Path(__file__).resolve().parent.parent / "pricewatch" / "static" / "app.css").read_text(encoding="utf-8")
 
 
 def _block(selector: str) -> dict[str, str]:
@@ -112,7 +116,7 @@ class _Inputs(HTMLParser):
 
 class Pages(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         self.s = load_settings({"PW_PORT": "0", "PW_DATA_DIR": self.tmp.name})
         self.db = DB(self.s.db_path)

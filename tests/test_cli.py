@@ -13,6 +13,10 @@ from pricewatch import __main__ as cli
 from pricewatch.config import load_settings
 from pricewatch.db import DB
 from test_e2e import Shop
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 CALLS = []
 
@@ -55,7 +59,7 @@ class CLITests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.shop, cls.ollama = serve(Shop), serve(FakeOllama)
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         sp = cls.shop.server_address[1]
         cls.s = load_settings({
             "PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
@@ -165,7 +169,7 @@ class RefreshCommand(unittest.TestCase):
     def test_check_all_one_product_and_its_shops(self):
         import tempfile
         from unittest import mock
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             s = load_settings({"PW_DATA_DIR": d, "PW_BROWSER_FETCH": "never"})
             db = DB(s.db_path)
             a = db.add_item(url="https://a.example/p", title="A", price="1", currency="GBP", interval_minutes=60)

@@ -22,6 +22,10 @@ from pricewatch.agent import PriceAgent
 from pricewatch.config import load_settings
 from pricewatch.db import DB, SCHEMA_VERSION, backup_dir, prune_backups
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 OLD_SCHEMA = """
 CREATE TABLE items (id INTEGER PRIMARY KEY, parent_id INTEGER, url TEXT NOT NULL, title TEXT,
@@ -36,7 +40,7 @@ INSERT INTO items(url, title, current_price, interval_minutes, next_check_at)
 
 class Tmp(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         self.s = load_settings({"PW_DATA_DIR": self.tmp.name})
 
@@ -61,7 +65,8 @@ class SchemaAndBackups(Tmp):
         self.assertIn("etag", {r[1] for r in db.q("PRAGMA table_info(items)")})
         backups = list(backup_dir(self.s.db_path).glob("*-before-upgrade-*.db"))
         self.assertEqual(len(backups), 1)
-        self.assertEqual(oct(os.stat(backups[0]).st_mode & 0o777), "0o600")
+        if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+            self.assertEqual(oct(os.stat(backups[0]).st_mode & 0o777), "0o600")
         old = sqlite3.connect(str(backups[0]))   # the backup is the database as it was
         self.assertNotIn("etag", {r[1] for r in old.execute("PRAGMA table_info(items)")})
         old.close()
@@ -90,7 +95,8 @@ class BackupRestore(Tmp):
         dest = Path(self.tmp.name) / "copy.db"
         code, out = self.quiet(cli.backup, self.s, str(dest))
         self.assertEqual(code, 0, out)
-        self.assertEqual(oct(os.stat(dest).st_mode & 0o777), "0o600")
+        if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+            self.assertEqual(oct(os.stat(dest).st_mode & 0o777), "0o600")
         with db.tx() as c:
             c.execute("DELETE FROM items")
         with mock.patch("pricewatch.service.stop_server") as stop:
@@ -132,10 +138,11 @@ class Logs(Tmp):
             print("PriceWatch running at http://127.0.0.1:1")
             logging.getLogger("pricewatch.monitor").info("event=check item=1 shop=shop-a.example result=ok ms=12")
             h.flush()
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             self.assertIn("PriceWatch running at", text)
             self.assertIn("event=check item=1 shop=shop-a.example", text)
-            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+            if os.name != "nt":   # Windows keeps files private through the user profile, not modes
+                self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         finally:
             for x in list(root.handlers):
                 root.removeHandler(x)

@@ -14,6 +14,10 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.monitor import check_item
 from pricewatch.review import is_phone, offer_mismatch
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 PHONE = "Samsung Galaxy S26 Ultra 1TB Titanium"
 AMAZON = "https://www.amazon.co.uk/dp/B0H62VGVN1"
@@ -91,7 +95,7 @@ class Agent(unittest.TestCase):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Shops)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.p = cls.srv.server_address[1]
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
                                "PW_SEARCH_PROVIDER": "searxng", "PW_SEARXNG_URL": f"http://127.0.0.1:{cls.p}",
                                "PW_BROWSER_FETCH": "never"})
@@ -153,7 +157,7 @@ class PromptInjection(unittest.TestCase):
     def setUpClass(cls):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), YesMan)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         s = load_settings({"PW_DATA_DIR": cls.tmp.name, "PW_LLM_PROVIDER": "ollama",
                            "PW_LLM_BASE_URL": f"http://127.0.0.1:{cls.srv.server_address[1]}"})
         cls.agent = PriceAgent(s, DB(s.db_path))

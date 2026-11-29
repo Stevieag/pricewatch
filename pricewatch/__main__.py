@@ -164,6 +164,8 @@ def main(argv=None) -> int:
     def _graceful(*_):  # `pricewatch stop` sends SIGTERM: shut down like Ctrl+C
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, _graceful)
+    if hasattr(signal, "SIGBREAK"):          # Windows: `pricewatch stop` sends Ctrl+Break
+        signal.signal(signal.SIGBREAK, _graceful)
     print(f"PriceWatch running at http://{s.host}:{s.port}  (data: {s.data_dir})", flush=True)
     if s.env_file is None:
         print("No env file found - using defaults. Copy .env.example to ~/.config/pricewatch/pricewatch.env")

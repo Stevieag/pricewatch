@@ -336,6 +336,9 @@ BROWSER_CANDIDATES = [
     "~/Applications/Chromium.app/Contents/MacOS/Chromium",
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    "~/AppData/Local/Google/Chrome/Application/chrome.exe",
     "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
     "microsoft-edge", "brave-browser",
 ]

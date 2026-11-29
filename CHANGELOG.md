@@ -9,9 +9,11 @@
   the same product** or **Wrong price**; the same one-click buttons sit under each suggested shop
   on the product page. Shops added before this update keep their current status.
 
-### Platforms
-- README says plainly that PriceWatch runs on macOS and Linux; Windows support is coming
-  separately.
+### Windows
+- PriceWatch now works on Windows: checking whether it's running no longer ends the process
+  (`os.kill(pid, 0)` does that on Windows), `stop` uses Ctrl+Break then `taskkill`, the server
+  starts detached, Edge/Chrome are found in their usual places, and `autostart` explains the
+  Startup folder. Tests run on Windows in CI as a separate, non-required check.
 
 ### New look and accessibility
 - Refreshed design: warm neutral background, one blue accent, logo, larger type and touch

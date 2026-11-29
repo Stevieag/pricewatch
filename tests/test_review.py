@@ -17,6 +17,10 @@ from pricewatch.extract import extract
 from pricewatch.monitor import check_item
 from pricewatch.review import (looks_like_listing, model_codes, not_a_shop, price_doubt,
                                shares_model_code)
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 
 class Rules(unittest.TestCase):
@@ -120,7 +124,7 @@ class AgentOnRealProblems(unittest.TestCase):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Web)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.p = cls.srv.server_address[1]
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
                                "PW_SEARCH_PROVIDER": "searxng", "PW_SEARXNG_URL": f"http://127.0.0.1:{cls.p}",
                                "PW_LLM_PROVIDER": "ollama", "PW_LLM_BASE_URL": f"http://127.0.0.1:{cls.p}",

@@ -74,12 +74,51 @@ def console_file(s: Settings) -> Path:
     return s.data_dir / "pricewatch-console.log"
 
 
+IS_WINDOWS = os.name == "nt"
+
+
 def _alive(pid: int) -> bool:
+    """Is this process still running? (Never os.kill(pid, 0) on Windows: there it ends the
+    process instead of checking it.)"""
+    if IS_WINDOWS:
+        import ctypes
+        k32 = ctypes.windll.kernel32                     # type: ignore[attr-defined]
+        handle = k32.OpenProcess(0x1000, False, pid)     # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
     except (OSError, ValueError):
         return False
+
+
+def _ask_to_stop(pid: int) -> None:
+    """The graceful stop: SIGTERM, or Ctrl+Break on Windows (the server runs in its own
+    process group there and treats both like Ctrl+C)."""
+    if IS_WINDOWS:
+        os.kill(pid, signal.CTRL_BREAK_EVENT)            # type: ignore[attr-defined]
+    else:
+        os.kill(pid, signal.SIGTERM)
+
+
+def _force_stop(pid: int) -> None:
+    if IS_WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        os.kill(pid, signal.SIGKILL)
+
+
+def _detached() -> dict:
+    """Run the server on its own, so closing this window doesn't stop it."""
+    if IS_WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}  # type: ignore[attr-defined]
+    return {"start_new_session": True}
 
 
 def server_pid(s: Settings) -> int | None:
@@ -114,7 +153,7 @@ def start_server(s: Settings) -> bool:
         os.chmod(console, 0o600)
         proc = subprocess.Popen([sys.executable, "-m", "pricewatch", "serve", "--log-file", str(log)],
                                 cwd=str(ROOT), stdout=out, stderr=out, stdin=subprocess.DEVNULL,
-                                start_new_session=True)
+                                **_detached())
     pid_file(s).write_text(str(proc.pid))
     if _wait(lambda: _http_ok(server_url(s) + "/healthz") or proc.poll() is not None, 20, 0.3) \
             and proc.poll() is None:
@@ -132,9 +171,12 @@ def stop_server(s: Settings) -> None:
             "running in a Terminal window: press Ctrl+C there"
         _say(None, "PriceWatch", msg)
         return
-    os.kill(pid, signal.SIGTERM)
+    try:
+        _ask_to_stop(pid)
+    except OSError:
+        pass
     if not _wait(lambda: not _alive(pid), 10, 0.2):
-        os.kill(pid, signal.SIGKILL)
+        _force_stop(pid)
     pid_file(s).unlink(missing_ok=True)
     _say(True, "PriceWatch stopped")
 
@@ -310,6 +352,11 @@ def launch_agent_plist(s: Settings) -> bytes:
 
 def autostart(s: Settings, action: str) -> int:
     path = launch_agent_path()
+    if IS_WINDOWS:
+        print("Start-at-login is set up for macOS. On Windows, add a shortcut to this command to your\n"
+              f"Startup folder (Win+R, shell:startup):\n  {sys.executable} -m pricewatch start --no-browser\n"
+              f"  (start in: {ROOT})")
+        return 1
     if not IS_MAC:
         print("Start-at-login is set up for macOS. On Linux, add this to your session's startup\n"
               f"applications or a systemd user service:\n  cd {ROOT} && {sys.executable} -m pricewatch start --no-browser")

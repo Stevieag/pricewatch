@@ -17,6 +17,10 @@ from pricewatch.agent import PriceAgent
 from pricewatch.config import Secret, load_settings
 from pricewatch.db import DB
 from pricewatch.web import device_label, serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 TOKEN = "S" * 32  # gitleaks:allow (test value)
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1"
@@ -24,7 +28,7 @@ IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605
 
 class Sessions(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         self.s = load_settings({"PW_PORT": "0", "PW_DATA_DIR": self.tmp.name, "PW_ACCESS_TOKEN": TOKEN})
         self.db = DB(self.s.db_path)

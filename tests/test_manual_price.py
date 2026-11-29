@@ -16,6 +16,10 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.monitor import check_item
 from pricewatch.web import _title_from_url, serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 
 class Blocked(BaseHTTPRequestHandler):
@@ -38,7 +42,7 @@ class ManualPrice(unittest.TestCase):
         threading.Thread(target=cls.shop.serve_forever, daemon=True).start()
         cls.shop_url = (f"http://127.0.0.1:{cls.shop.server_address[1]}"
                         "/products/samsung-galaxy-s26-ultra-1-tb-titanium-10307505.html")
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({"PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
                                "PW_BROWSER_FETCH": "never", "PW_PORT": "0"})
         cls.db = DB(cls.s.db_path)

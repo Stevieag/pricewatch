@@ -8,6 +8,10 @@ from pricewatch.extract import extract
 from pricewatch.fetcher import FetchError, check_url_allowed
 from pricewatch.util import clean_url, extract_url, parse_frequency, parse_price, url_for_ai
 from pricewatch.agent import heuristic_same_product
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 
 class TestPrice(unittest.TestCase):
@@ -146,7 +150,7 @@ class TestSecrets(unittest.TestCase):
 
     def test_env_parser(self, ):
         import tempfile, pathlib
-        with tempfile.TemporaryDirectory() as d:
+        with tmpdir() as d:
             p = pathlib.Path(d) / "x.env"
             p.write_text('# c\nexport PW_PORT=9000\nPW_LLM_MODEL="llama3.1"  \nPW_HOST=127.0.0.1 # comment\n')
             self.assertEqual(parse_env_file(p), {"PW_PORT": "9000", "PW_LLM_MODEL": "llama3.1",
@@ -238,7 +242,7 @@ class TestLicenceNotice(unittest.TestCase):
         import pathlib
         root = pathlib.Path(__file__).resolve().parent.parent
         for f in list((root / "pricewatch").glob("*.py")) + list((root / "scripts").glob("*.py")):
-            self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", f.read_text()[:300], f.name)
+            self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", f.read_text(encoding="utf-8")[:300], f.name)
 
 
 class TestSearchQueries(unittest.TestCase):

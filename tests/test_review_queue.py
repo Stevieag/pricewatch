@@ -5,7 +5,6 @@ alerts until you accept them. Products and shops are made up."""
 from __future__ import annotations
 
 import http.client
-import tempfile
 import threading
 import unittest
 from urllib.parse import urlencode
@@ -15,10 +14,15 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.web import serve
 
+try:
+    from tests.support import tmpdir
+except ImportError:  # run from inside tests/
+    from support import tmpdir
+
 
 class ReviewQueue(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         s = load_settings({"PW_PORT": "0", "PW_DATA_DIR": self.tmp.name})
         self.db = DB(s.db_path)

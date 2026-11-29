@@ -18,6 +18,10 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.monitor import Scheduler, wait_idle
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 STATE = {"price": "49.99"}
 
@@ -66,7 +70,7 @@ class E2E(unittest.TestCase):
         threading.Thread(target=cls.shop.serve_forever, daemon=True).start()
         sp = cls.shop.server_address[1]
         cls.shop_url = f"http://127.0.0.1:{sp}/kettle"
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.token = "T" * 32
         cls.s = load_settings({
             "PW_PORT": "0", "PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",

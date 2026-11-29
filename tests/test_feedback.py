@@ -18,6 +18,10 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB
 from pricewatch.monitor import check_item
 from pricewatch.web import serve
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 PROMPTS = []
 
@@ -81,7 +85,7 @@ class FeedbackForTheAI(unittest.TestCase):
         threading.Thread(target=cls.world.serve_forever, daemon=True).start()
         p = cls.world.server_address[1]
         cls.p = p
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tmpdir()
         cls.s = load_settings({
             "PW_DATA_DIR": cls.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true", "PW_PORT": "0",
             "PW_SEARCH_PROVIDER": "searxng", "PW_SEARXNG_URL": f"http://127.0.0.1:{p}",

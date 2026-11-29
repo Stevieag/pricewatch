@@ -36,9 +36,8 @@ Regenerate them with `python3 docs/screenshots/make_screenshots.py`.</sub>
 
 ## Quick start
 
-> **Runs on macOS and Linux.** Windows isn't supported yet: starting, stopping and file
-> privacy there need their own code (one of the checks can even shut PriceWatch down on
-> Windows). Windows support is being added separately and won't hold up macOS or Linux.
+> **Runs on macOS, Linux and Windows.** On Windows use `py -m pricewatch …` in PowerShell;
+> see [Windows](#windows) for the few differences.
 
 ```bash
 git clone https://github.com/Stevieag/pricewatch.git && cd pricewatch
@@ -269,6 +268,24 @@ when you add an item, every `PW_FAIR_INTERVAL_HOURS`, and on demand.
 
 Privacy note: the bookmarklet sends only the link and the visible price to your own
 PriceWatch. No cookies or account data leave the shop page.
+
+## Windows
+
+PriceWatch's tests also run on Windows in CI (a separate check that never blocks macOS or Linux
+changes), and the same commands work in PowerShell with `py` or `python` instead of `python3`:
+
+```powershell
+git clone https://github.com/Stevieag/pricewatch.git; cd pricewatch
+mkdir $HOME\.config\pricewatch; copy .env.example $HOME\.config\pricewatch\pricewatch.env
+py -m pricewatch start
+```
+
+- Your config and data live in your user folder (`%USERPROFILE%\.config\pricewatch` and
+  `%USERPROFILE%\.local\share\pricewatch`), which Windows keeps private to your account.
+- `stop` sends Ctrl+Break, then ends the process if it doesn't stop within 10 seconds.
+- Edge or Chrome is used for shops that need a browser.
+- Start at login isn't automatic: `py -m pricewatch autostart on` prints what to put in your
+  Startup folder.
 
 ## Configuration
 

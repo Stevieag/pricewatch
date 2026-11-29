@@ -19,6 +19,10 @@ from pricewatch.config import load_settings
 from pricewatch.db import DB, next_delay
 from pricewatch.extract import Extracted
 from pricewatch.fetcher import FetchError, FetchResult, ShopLimiter, robots_allows, safe_get
+try:
+    from tests.support import tmpdir
+except ImportError:   # run as `discover -s tests`
+    from support import tmpdir
 
 PAGE = (b'<html><head><title>Acme Kettle</title><script type="application/ld+json">'
         b'{"@type":"Product","name":"Acme Kettle","offers":{"@type":"Offer","price":"49.99",'
@@ -148,7 +152,7 @@ class WithShop(unittest.TestCase):
 
     def setUp(self):
         Shop.seen, Shop.mode = [], "ok"
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmpdir()
         self.addCleanup(self.tmp.cleanup)
         self.s = load_settings({"PW_DATA_DIR": self.tmp.name, "PW_ALLOW_PRIVATE_HOSTS": "true",
                                 "PW_BROWSER_FETCH": "never"})

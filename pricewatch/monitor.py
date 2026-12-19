@@ -30,7 +30,8 @@ class NotModified(Exception):
 
 
 def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
-                validators: tuple[str, str] | None = None) -> tuple[Extracted, str]:
+                validators: tuple[str, str] | None = None,
+                options_out: list | None = None) -> tuple[Extracted, str]:
     """Fetch a page and extract its price. Returns (extracted, final_url).
 
     Plain HTTP first (fast, light). If the shop blocks it or no price is found, and a
@@ -39,7 +40,8 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
     request that would fail anyway isn't sent first.
 
     `validators` (ETag, Last-Modified) ask "has this changed?"; an unchanged page raises
-    NotModified. The (ETag, Last-Modified) of a fresh plain fetch are on `ex.validators`."""
+    NotModified. The (ETag, Last-Modified) of a fresh plain fetch are on `ex.validators`.
+    Pass a list as `options_out` to get the product's options too (see list_options)."""
     mode = settings.browser_fetch
     first_error: FetchError | None = None
     browser = find_browser(settings.browser_path) if mode != "never" else None
@@ -54,6 +56,8 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
                                    res.last_modified or (validators or ("", ""))[1]))
             ex, final = _options(settings, res.url, res.text, extract(res.text), variant_hint)
             ex.validators = (res.etag, res.last_modified)
+            if options_out is not None:
+                options_out[:] = list_options(res.url, res.text)
             if ex.price is not None or mode == "never":
                 return ex, final
             plain = (ex, res.url)
@@ -81,6 +85,8 @@ def fetch_price(settings: Settings, url: str, variant_hint: str | None = None,
     ex = extract(res.text)
     ex.method = f"{ex.method}+browser"
     ex, final = _options(settings, res.url, res.text, ex, variant_hint)
+    if options_out is not None:
+        options_out[:] = list_options(res.url, res.text)
     if ex.price is not None and (first_error or plain):
         remember_needs_browser(url)   # plain failed, the browser worked: go straight to it next time
     return ex, final
@@ -504,6 +510,64 @@ def _variants_in_page(html: str, want: str = "") -> list[dict]:
     if want:
         return next((vs for vs in lists if any(str(v["id"]) == want for v in vs)), [])
     return lists[0] if lists else []
+
+
+MAX_OPTIONS = 60
+
+
+def _money(raw, pence: bool = False) -> Decimal | None:
+    try:
+        d = (Decimal(raw) / 100) if (pence and isinstance(raw, int)) else Decimal(str(raw))
+    except (ArithmeticError, ValueError, TypeError):
+        return None
+    return d.quantize(Decimal("0.01")) if d > 0 else None
+
+
+def selects_an_option(url: str) -> bool:
+    """The link already names its option (Shopify ?variant=…, WooCommerce ?attribute_…=…)."""
+    q = parse_qs(urlsplit(url).query)
+    return "variant" in q or any(k.startswith("attribute_") for k in q)
+
+
+def list_options(url: str, html: str) -> list[dict]:
+    """The product's options (size, colour, frame…) as the shop's own data lists them, each with
+    its price and a link that selects it: [{"label", "price", "url", "in_stock"}]. Shopify
+    variants, WooCommerce variations, and schema.org offers that have their own link. Only
+    options PriceWatch can check again later are listed; [] if there's no real choice."""
+    p = urlsplit(url)
+    out: list[dict] = []
+    m = _SHOPIFY_PATH.match(p.path)
+    if m and _SHOPIFY_MARK.search(html[:400_000]):
+        want = (parse_qs(p.query).get("variant") or [""])[0]
+        for v in _variants_in_page(html, want):
+            label = str(v.get("public_title") or v.get("title") or v.get("name") or "").strip()
+            price = _money(v.get("price"), pence=True)
+            if label and price and v.get("id") is not None:
+                out.append({"label": label, "price": price, "in_stock": v.get("available"),
+                            "url": urlunsplit((p.scheme, p.netloc, p.path, f"variant={v.get('id')}", ""))})
+    if not out:
+        from urllib.parse import urlencode
+        for v in _woo_variations(html):
+            attrs = {k: str(val) for k, val in v["attributes"].items() if val}
+            price = _money(v.get("display_price"))
+            if attrs and price:
+                label = " / ".join(re.sub(r"(?<=\D)-|-(?=\D)", " ", x) for x in attrs.values())
+                out.append({"label": label, "price": price,
+                            "in_stock": v.get("is_in_stock"),
+                            "url": urlunsplit((p.scheme, p.netloc, p.path, urlencode(attrs), ""))})
+    if not out:
+        for o in _jsonld_offers(html):
+            u, price = o.get("url"), _money(o.get("price"))
+            if (isinstance(u, str) and u.startswith(("http://", "https://")) and price
+                    and urlsplit(u).hostname == p.hostname and u.split("#")[0] != url.split("#")[0]):
+                label = re.sub(r"^\S*?-(?=size\b)", "", str(o["label"]).strip(), flags=re.I)
+                out.append({"label": label[:80], "price": price, "in_stock": o.get("in_stock"), "url": u})
+    seen, uniq = set(), []
+    for o in out:
+        if o["url"] not in seen:
+            seen.add(o["url"])
+            uniq.append(o)
+    return uniq[:MAX_OPTIONS] if len(uniq) > 1 else []
 
 
 def _shopify_variant(settings: Settings, url: str, html: str, ex: Extracted) -> Extracted:

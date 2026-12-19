@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Option picker and price check when adding
+- Adding a product with options (Shopify variants, WooCommerce variations, schema.org offers with
+  their own links) shows **Which one do you want?**: each option from the shop's own data, with
+  its price and stock. Choosing one watches that option's link.
+- The add page asks **Is this the price you see?** *Yes* confirms the price; *No, I see …* marks it
+  to check, with both prices in a note, and records the price you saw for Fair Price.
+
 ### Review queue
 - Shops the AI search finds are now **suggested**: they're checked, but don't count as cheaper or
   trigger alerts until you accept them. A **Review** page (with a count in the menu) shows your

@@ -127,6 +127,17 @@ JSON-LD, microdata, Open Graph product tags, then a text heuristic. You'll see t
 price, then choose a frequency (*every N minutes / hours / days / weeks / months /
 years*, from `PW_MIN_INTERVAL_MINUTES` up to 1 year) and an optional target price.
 
+**Products with options.** If the shop's own data lists options with their own prices (Shopify
+variants, WooCommerce variations, schema.org offers with their own links), the add page shows
+**Which one do you want?** with each option, its price and whether it's in stock. **Choose** yours
+and PriceWatch watches that option's link, so re-checks read the same option. A link that already
+selects an option skips the list.
+
+**Is this the price you see?** The add page asks once whether the price it read matches the shop's
+page. **Yes** marks it confirmed. **No, I see …** with the price you see marks it *check this price*,
+with both prices in a note, and records what you saw for Fair Price. It catches a missed option,
+extra or deal straight away. Answering is optional.
+
 **Search from inside PriceWatch.** Type a product name instead of a link (or use **Search** in the
 menu). PriceWatch searches through your private SearXNG and hides results that aren't shop product
 pages, such as social, news, reviews, price-comparison, search and category pages. It shows at most two per
